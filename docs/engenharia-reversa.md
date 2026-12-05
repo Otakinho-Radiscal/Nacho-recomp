@@ -1,0 +1,207 @@
+# Notas de engenharia reversa — Doritos Crash Course (XBLA)
+
+## Pacote e executável
+
+| Item | Valor |
+|---|---|
+| Pacote | STFS `LIVE`, content type `000D0000` (Arcade), read-only ("female"), 14.909 blocos |
+| Title ID / Media ID | `58410A71` / `261A2859`, versão 2, build de 2010-12-01 |
+| Arquivos | `default.xex` (4,5 MB), `data.pak` (55,7 MB), ícones e `ArcadeInfo.xml` |
+| XEX | XEX2, AES (chave retail) + LZX (janela 0x8000), páginas de 64 KB |
+| Base / entry point | `0x82000000` / `0x823E1790` |
+| Seções | `0x82000000–0x821A0000` rdata, `0x821A0000–0x82A00000` código, `0x82A00000–0x83210000` dados |
+| XDK | 2.0.11626 (VS 2010 / compilador 16.0.10224) |
+| Libs estáticas | XAPILIB, D3D9, D3DX9, XGRAPHC, XAUDIO2, XMCORE, XMP, **XAVATAR**, **XCAM**, XMIC, XHV2, XONLINE, XPARTY, QNETXA2, XRNSS/XRNMS, LIBCPMT |
+| Imports | 166 do `xboxkrnl.exe` + 92 do `xam.xex` (lista em `imports_status.tsv`) |
+
+`tools/xex_info.py` mostra os headers; `tools/xex_unpack.py` + `tools/lzxdec.c` geram
+`default_image.bin` (imagem em memória, base `0x82000000`) pra abrir no Ghidra/IDA.
+
+## Recompilação (ReXGlue 0.13.0)
+
+- 26.011 funções registradas; 632 vtables achadas pelo RTTI do MSVC (`vtables.tsv`), 25.270 slots
+  mapeados pra 5.116 funções distintas (`vtable_slots.tsv`).
+- Millicode: `__savegprlr_14 = 0x825D5A80`, `__restgprlr_14 = 0x825D5AD0`, `__savefpr_14 = 0x825D6000`,
+  `__restfpr_14 = 0x825D604C`, `__savevmx_14 = 0x825D7040`, `__savevmx_64 = 0x825D70D4`,
+  `__restvmx_14 = 0x825D72D8`, `__restvmx_64 = 0x825D736C`.
+- **Única correção necessária até agora**: o `switch` de `sub_8285DCB0` (bctr em `0x8285DCF4`) usa uma
+  tabela de bytes em `0x820ECEF8` sem checagem de limite. A tabela real tem 16 entradas
+  (`0c 0c 0c 0c 42 0c 0c 0c 0c 00 0c 0c 00 00 00 00`); logo depois vem a tabela de outra função
+  (`1f 25 2b 31 39 3f …`, passo uniforme de 0x18). A detecção automática lia as duas juntas, puxava o
+  corpo de `sub_8285DE00` pra dentro e o C++ gerado não compilava (labels inexistentes). O índice 4 (`0x42`)
+  é um tail-call legítimo pra `sub_8285DE00`. Corrigido com `[[entrypoint.switch_tables]]` no manifest.
+- O log de codegen em nível `debug` mostra `cannot seal (N unresolved)` quando isso acontece — é o
+  primeiro lugar pra olhar se aparecer outro erro de label.
+
+## Imports que o runtime NÃO implementa de verdade (stubs)
+
+| Grupo | Funções | Impacto |
+|---|---|---|
+| Avatar (XAM) | `XamAvatarGetManifestLocalUser`, `GetAssets`, `GetAssetsResultSize`, `LoadAnimation`, `GetMetadataRandom`, `GetMetadataSignedOutProfile(Count)`; `XamAvatarInitialize` retorna `~0` (falha) | **Crítico** — o jogo é todo baseado no Avatar do jogador |
+| LZX do kernel | `LDICreateDecompression`, `LDIDecompress`, `LDIResetDecompression`, `LDIDestroyDecompression` | Só usado pela lib XAVATAR (descompactar assets de avatar) |
+| Câmera / mic | `XUsbcam*`, `MicDeviceRequest`, `RmcDeviceRequest` | Irrelevante (Xbox Live Vision) |
+| Rede / Live | `XNetConnect`, `XNetQosLookup`, `XNetRegisterKey`… | Multiplayer online; split-screen local não depende disso |
+| UI do sistema | `XamShowFriendsUI`, `XamShowAchievementsUI`, `XamShowGamerCardUIForXUID` | Cosmético |
+
+## Avatares (o grande desafio)
+
+Cadeia de chamadas mapeada pelo grafo (`tools/callgraph.py`):
+
+```
+AVATARMODELMANAGER::vf14  (sub_82395970)          ← código do jogo
+  └─ XAvatarInitialize(0, 0, 5, 0, 0)  (sub_825EEE50, lib XAVATAR)
+       ├─ sub_825EF258 → sub_825F62D8 → LDICreateDecompression
+       └─ XamAvatarInitialize(4, …)               ← runtime retorna falha
+  se falhar: this->vf16(3, 0)  → sub_8241AC40 = `blr` (função vazia)
+```
+
+Ou seja, com o runtime atual o manager segue em frente sem avatares. Nos testes, o boot não chegou a
+chamar nenhuma outra função de avatar (o carregamento deve acontecer depois do "Press Start"/login).
+Classes relacionadas: `AVATARMODELMANAGER/MASTER/RESOURCE`, `AVATARMODELCC*`, `AVATARPOSE`, e o shader
+`data/art/dxshaders/avatarpose.sha`.
+
+Caminhos possíveis:
+1. **Avatar padrão nativo**: hookar `AVATARMODELMANAGER` pra carregar um `BONEDMODEL` da própria engine
+   (Cal3D) no lugar do avatar do sistema. Mais trabalho de RE, mas não depende de arquivos do console.
+2. **Implementar o XamAvatar\***: o runtime passaria a servir manifest + assets de avatar. Precisa dos
+   pacotes de assets de avatar do dashboard (do seu console) e do formato deles; também exige
+   implementar `LDI*` (dá pra usar o libmspack que já vem no SDK).
+3. Começar com um avatar "aleatório" fixo: `XamAvatarGetMetadataRandom` existe justamente pra NPCs.
+
+## Engine "Tongas" (Wanako Games)
+
+- Caminho do build original: `c:\production\doritos\tongas\src\tongas\...`.
+- Padrão `XXXMANAGER` / `XXXMASTER` / `XXXRESOURCE` pra cada tipo de objeto; sufixo `XA` = implementação Xbox
+  (`KERNELXA`, `GAMEXA`, `NETMANXA`…). Animação com **Cal3D** (`CalMixer`, `CalAnimation`…).
+- **Lua embutido** (lua.org), com função de log `tlog(...)` e metatables `___TongasMetatable`.
+  Scripts ficam embutidos nos objetos (campos `OnActivateScript`, `OnDeath` etc. nos templates `.wbr`).
+- Shaders HLSL em texto dentro do pak (`*.shader_*.txt`, `.fxh`, `.h`), compilados em runtime pela D3DX.
+- O jogo tenta abrir `game:\data\templates\`, `game:\data\sound\...` soltos antes de usar o pak →
+  provável suporte a override por arquivos soltos (testar copiando arquivos extraídos pra `assets/data/...`).
+
+### Formato do `data.pak` (`tongas_pack_v30000`)
+
+Little-endian. Cabeçalho de 0x26 bytes: magic (18), `u32 count` (1612), `u32 toc_size`, `u32 0x18000`,
+`u32 0x244`, `u32 1`. Depois a TOC: `{u32 len; char nome[len]; u32 offset; u32 tamanho; u32 flags}`.
+`flags & 1` = LZMA "alone" (props `5D`, dicionário 8 MB, `u64` tamanho). `tools/pak_extract.py` extrai tudo
+(88,7 MB em `dumps/pak_extracted/`). Extensões: `.jpg` 386, `.txt` 273, `.wbm` 183 (mapas), `.rvm` 153,
+`.caf` 106 (animações Cal3D), `.wav` 89, `.png` 82, `.face` 81, `.wbr` 56 (templates), `.ogg` 44…
+
+## Boot observado (Linux, Vulkan por software/lavapipe, sem input)
+
+1. ~1 s: inicialização (XAudio2, notificações XAM, XMP), leitura do `data.pak`.
+2. Logo Microsoft Game Studios → Snackstrong Productions → Behaviour.
+3. Cena 3D do menu (estúdio de TV com telão do Doritos). No lavapipe sai estourada de branco; **no Windows
+   com GPU real (D3D12) renderiza certo** — era limitação do Vulkan por software.
+4. Sem crash em 3 minutos de execução. Um aviso do runtime: `Guest thread 'Main XThread' entry 823E1790
+   still running after 2000 ms` (normal durante o load) e `no mount covers 'ShaderDumpxe:\CompareBackEnds'`
+   (caminho de debug da engine, inofensivo).
+
+## Primeiro teste no Windows (2026-12-05)
+
+- SDK compilado com o Clang 22.1.3 do VS 2026; projeto em Release.
+- Menu 3D renderiza corretamente com D3D12. Duas execuções de ~90 s sem crash.
+- Avisos no log: `Recovered stale physical page protection` (runtime, inofensivo), `indirect buffer failed to
+  execute a packet` (só no encerramento), `ShaderDumpxe:\CompareBackEnds` (caminho de debug da engine).
+- Nenhuma chamada de avatar/login apareceu ainda — próximo teste é passar do "Press Start".
+
+## Mapa da lib XAVATAR (estática, recompilada) e de quem a usa
+
+| Função da lib (nome provável) | Endereço | Import do XAM que chama | Chamada pelo jogo em |
+|---|---|---|---|
+| XAvatarInitialize | `sub_825EEE50` | XamAvatarInitialize, LDICreateDecompression | `sub_82395970` (AVATARMODELMANAGER::vf14) |
+| (carrega animações padrão no init) | `sub_825F0638` → `sub_825EF460` → `sub_825F6FC0` → `sub_825F6EE0` | XamAvatarLoadAnimation | dentro do XAvatarInitialize |
+| XAvatarGetMetadataLocalUser | `sub_825EEFC8` | XamAvatarGetManifestLocalUser | `sub_82395B30` |
+| XAvatarGetMetadataRandom | `sub_825EF060` | XamAvatarGetMetadataRandom | `sub_82395B30` |
+| XAvatarGetMetadataSignedOutProfileCount | `sub_825EF108` | XamAvatarGetMetadataSignedOutProfileCount | `sub_82395B30` |
+| XAvatarGetMetadataSignedOutProfile | `sub_825EF158` | XamAvatarGetMetadataSignedOutProfile | `sub_82395B30` |
+| XAvatarGetAssetsResultSize | `sub_825EEC88` | XamAvatarGetAssetsResultSize | `sub_82394600` |
+| XAvatarGetAssets | `sub_825EECD8` | XamAvatarGetAssets | `sub_82394600` ← `sub_82394070` |
+| XAvatarShutdown | `sub_825EEDD0` | XamAvatarShutdown | `sub_82395AB8` ← AVATARMODEL(CC)MANAGER::vf9 |
+
+O lado do jogo fica todo em `0x82393C50–0x82396518`. `sub_82395B30` escolhe de onde vem o avatar
+(usuário logado, aleatório ou perfil deslogado) e é chamada por `sub_82394388` e `sub_82396518`.
+
+Teste no Windows (09:40): perfil logado automaticamente pelo runtime, gameplay carregou, mas nenhuma
+função XamAvatar* foi chamada além do init — com o XAvatarInitialize falhando, a lib não segue adiante.
+
+Ponto-chave: como o parser e o renderizador de avatar são código do próprio jogo (recompilado), o runtime
+só precisa entregar os DADOS originais: sucesso no init, o manifest do avatar, os binários dos assets,
+as animações padrão e a descompressão LDI (LZX). O formato dos assets não precisa ser entendido por nós.
+
+## Perfil do usuário e manifest do avatar (2026-12-05)
+
+- Perfil `E000XXXXXXXXXXXX` (STFS CON, content type 0x10000, pacote "male"), extraído em
+  `dumps/console_hdd/perfil_E000XXXXXXXXXXXX/` (279 arquivos: Account, PEC, FFFE07D1.gpd, GPDs dos jogos...).
+  A pasta `AvatarAssets` do perfil está vazia.
+- **Manifest do avatar** = configuração `0x63E80044` do `FFFE07D1.gpd` (XDBF, namespace 3 = settings),
+  binária de 1000 bytes (0x3E8, que é o próprio tamanho codificado no ID). Salvo em
+  `dumps/console_hdd/avatar_manifest_63E80044.bin`. Layout observado:
+  - `0x000`: 3 words (`00000000 bf000000 3f000000` — dois floats -0.5 / 0.5, provável altura/peso)
+  - `0x010…`: componentes de 0x20 bytes: `u32 máscara do slot`, `u16 id do asset`, `u16 ?`, `8 bytes c1c8f109a19cb2e0`
+    (sufixo comum = assets padrão do sistema), mais um campo de máscara repetido
+  - `0x0FC…0x11F`: cores ARGB (pele, cabelo, lábios, olhos, sobrancelhas…)
+  - `0x120…` e `0x300…`: segunda lista de componentes (corpo/roupas)
+  - `0x380`: XUID do dono (`E000XXXXXXXXXXXX`)
+- Os assets referenciados são todos itens padrão → vêm do pacote base de avatar do sistema, que segundo a
+  ConsoleMods fica na partição **SysExt** ("criada para guardar arquivos de sistema do Kinect e dos Avatares").
+- `dumps/xbox stuff/system item/*` são caches do dashboard (Bookmarks, ContentCache, InGameAccessTimes,
+  JanusDatastore, XlfsUploadCache) — nada de avatar.
+
+## Referência: Kixenia (fork do Xenia Edge, BSD) — avatares
+
+Repositório `davicarlos/kixenia` (commit 20743b2, 2026-12-05). Implementa a maior parte do XamAvatar*
+com base no xam 17559 (comentários citam endereços do xam): `src/xenia/kernel/xam/xam_avatar.cc` (743 linhas),
+`xam_avatar_assets.cc` (3355 linhas), `src/xenia/kernel/util/avatar_*.h`, testes e um editor de avatar.
+
+- `XamAvatarInitialize` → sucesso (no console sempre funciona; alguns jogos quebram depois se falhar).
+- `XamAvatarGetManifestLocalUser` → lê `XPROFILE_GAMERCARD_AVATAR_INFO_1` do perfil (`0x63E80044` no nosso GPD);
+  sem avatar, gera um aleatório.
+- `XamAvatarGetAssets` → monta o resultado que o "avatar app" do xam montaria (cabeçalho por componente +
+  recursos de GPU; tamanhos por bit da máscara de componentes). Cada peça é um arquivo STRB com malhas,
+  texturas e seams bit-packed, comprimido em LZX.
+- Fonte das peças: `game:\AvatarAssetPack` (pacote que jogos de disco trazem; `AvatarAssetPack.toc` versão 2)
+  ou o pacote do sistema `$SystemUpdate/FFFE07DF00000002` da atualização do 360 (versão 3, com mais peças,
+  incluindo props e **animações**).
+- `XamAvatarLoadAnimation` → carrega animações pelo asset id de 16 bytes (máscara 0x400000).
+- Plano: portar essa parte pros hooks do nosso projeto (`REX_EXPORT` sobre `__imp__XamAvatar*`) e implementar
+  `LDI*` com o libmspack do SDK.
+
+## NAND do console (Corona 4GB, dump de 2012-12)
+
+`dumps/xbox stuff/Corona_….bin` (0x3180000 bytes, sem ECC). **Contém a keyvault do console — não publicar.**
+Arquivos XEX2 achados (dashboard 2.0.13599): bootanim.dll, CreateProfile.dll, dash.exe (FFFE07D1),
+deviceselector.dll, GamerProfile.dll, hud.dll, MfgBootLauncher.exe, MiniMediaPlayer.dll, signin.dll,
+updater.dll, vk.dll, xamc.dll, XIMECORE.dll, mais alguns módulos sem nome e patches delta (comp=3).
+Nenhum sinal de assets de avatar (nem strings "Avatar"/"AvatarAssetPack"): o dump cobre só a área de
+sistema de ~48 MB, não as partições do armazenamento de 4 GB. Pacote de avatar continua tendo que vir do
+disco (`AvatarAssetPack`) ou da atualização do sistema (`FFFE07DF00000002`).
+
+## Pacote de avatar do sistema — CONFIRMADO (2026-12-05)
+
+`$SystemUpdate/FFFE07DF00000002` da atualização 17559 = PIRS "AvatarAsset" (title FFFE07DF, tipo 0x8000),
+2 arquivos: `AvatarAssetPack.toc` (14,6 MB, **versão 3**, GUID `580A07D6-4BCD-40BE-BF37-254BE826FB0B`) e
+`AvatarAssetPackLegacyV1.toc` (1,25 MB, versão 2). Extraído em `dumps/console_hdd/sys_FFFE07DF00000002/`.
+
+TOC v3: cabeçalho 0x30, contagem em +0x1C (1282 entradas), entradas de 0x10C bytes, `{início, tamanho}` em +0x104
+(offsets dentro do próprio .toc). ID de item padrão = `u32 máscara | u16 índice | u16 tipo de corpo` + `c1c8f109a19cb2e0`;
+a máscara da entrada tem que bater com a do ID.
+
+- **Todas as 12 peças distintas do manifest do usuário estão presentes** (máscaras 0x1, 0x2, 0x4, 0x8, 0x10, 0x20,
+  0x2000, 0x4000, 0x8000, 0x80000, 0x100000, 0x200000).
+- **As 16 animações padrão da tabela do jogo (0x8205CE14) estão presentes** (máscara 0x400000).
+
+## Porte dos avatares (2026-12-05)
+
+`src/avatar/`: `xam_avatar_exports.cpp` (REX_EXPORT de XamAvatarInitialize, Shutdown, GetManifestLocalUser,
+GetAssetsResultSize, GetAssets, LoadAnimation, GetMetadataRandom, GetMetadataSignedOutProfile(Count) e LDI*),
+`xam_avatar_assets.cpp` (Kixenia, sem a parte de UI do emulador e sem itens instalados 0x9000),
+`lzx_frame.*`, `texture_address.h`, `util/`, `xe_compat.h` (Xenia → ReXGlue) e libmspack (lzxd).
+- Memória do guest: `REX_RUNTIME()->GetGuestHeap()` é o `GuestAddressSpace` (TranslateVirtual/LookupHeap públicos).
+- XOVERLAPPED: `rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->Complete(...)`.
+- Teste no Linux (lavapipe): init OK (versão 4, coordenadas 0), TOC v3 carregada, manifest do usuário lido,
+  16 avatares montados por GetAssets (máscara 0x1FFF) sem erro — o do jogador + aleatórios do menu —, jogo chegou
+  à seleção de fases sem crash. Confirmação visual na gameplay pendente (precisa de GPU real).
+- **2026-12-05 11:35 — confirmado no Windows (D3D12):** o avatar do perfil aparece e anima na gameplay.
+  Log limpo: init, manifest do usuário 0, 16 GetAssets = 0, nenhum aviso de avatar. `XamAvatarLoadAnimation`
+  não foi chamado nessa sessão — as animações de gameplay são as Cal3D do próprio jogo (`art/_avatar/*.caf`).
