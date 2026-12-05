@@ -29,6 +29,3 @@ rexglue-sdk/
 # Python
 __pycache__/
 *.pyc
-
-# Saídas do app do Claude
-Claude outputs/
