@@ -1,145 +1,204 @@
+<div align="center">
+
 # nacho-recomp
 
-[English](README.md) | **Português**
+### Doritos Crash Course · Xbox 360 → PC
 
-**Doritos Crash Course** (Xbox 360 / XBLA, 2010) recompilado nativamente para PC.
+[![Licença: GPL v3](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-29e3ff?style=for-the-badge)](LICENSE)
+[![ReXGlue](https://img.shields.io/badge/ReXGlue-v0.13.0-ff7a18?style=for-the-badge)](https://github.com/rexglue/rexglue-sdk)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows-c03cff?style=for-the-badge)
+![Status](https://img.shields.io/badge/status-jog%C3%A1vel-3ddc84?style=for-the-badge)
 
-Feito com o [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk)
-v0.13.0: o código PowerPC do `default.xex` vira C++ e roda direto no PC, com kernel/XAM, GPU (D3D12/Vulkan)
-e áudio fornecidos pelo runtime do ReXGlue.
+[English](README.md) · **Português**
 
-Os arquivos do jogo vêm do seu próprio dump e **não** devem ser versionados nem distribuídos.
+*Doritos Crash Course (Xbox 360 / XBLA, 2010) recompilado estaticamente para rodar nativo no PC, com avatares.*
 
-## Status
+</div>
 
-| Etapa | Situação |
-|---|---|
-| Extração do pacote STFS e do `data.pak` | ✅ |
-| Codegen (26.011 funções, 632 vtables via RTTI) | ✅ — com 1 correção de jump table no manifest |
-| Compilação do projeto (Linux clang 20; Windows clang 22 / VS 2026) | ✅ |
-| Boot: logos MGS / Snackstrong / Behaviour | ✅ |
-| Menu 3D | ✅ renderiza certo em GPU real (Windows, D3D12). O branco estourado era do Vulkan por software |
-| Input (controle PS4 via SDL), login de perfil, gameplay | ✅ |
-| Avatares | ✅ o avatar do perfil aparece e anima na gameplay (Windows, D3D12); `src/avatar/`, adaptado do Kixenia |
+---
 
-![Boot](docs/img/boot_sequence.png)
+## Sumário
+
+- [Sobre](#sobre)
+- [Recursos](#recursos)
+- [Como os avatares funcionam](#como-os-avatares-funcionam)
+- [Como usar](#como-usar)
+- [Estrutura](#estrutura)
+- [Ferramentas](#ferramentas)
+- [Roadmap](#roadmap)
+- [Créditos](#créditos)
+- [Licença](#licença)
+
+## Sobre
+
+O **nacho-recomp** é um port nativo para PC do *Doritos Crash Course*, o jogo gratuito de pista de obstáculos da
+Xbox Live Arcade em que você joga com o seu próprio Avatar do Xbox. O código PowerPC do jogo é traduzido para C++
+antes da execução, com o [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), e compilado num executável
+x86-64 comum. Não tem emulador nem JIT: o runtime do ReXGlue fornece o kernel, o XAM, a GPU, o áudio e o input
+do Xbox 360 em cima do PC.
+
+O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
+
+## Recursos
+
+- 🔺 **Build nativo**: 26.011 funções PowerPC traduzidas para C++, sem emulador
+- 🧍 **Seu avatar do Xbox 360**: lido do seu perfil e montado com o pacote de avatar do próprio console
+- 🎮 **Controles**: Xbox e PS4 via SDL3
+- 🖥️ Renderização em **Direct3D 12 e Vulkan**, com escala de resolução
+- 🛠️ **Kit de engenharia reversa**: extratores de STFS, XEX e `data.pak`, mapa RTTI com 632 classes da engine e
+  script para o Ghidra
+
+## Como os avatares funcionam
+
+O jogo usa a biblioteca `XAVATAR` da Microsoft, que pede ao sistema do console o avatar do perfil logado. No PC,
+o nacho-recomp responde a esses pedidos:
+
+```mermaid
+flowchart LR
+    subgraph game ["Doritos Crash Course (recompilado)"]
+        mgr["AVATARMODELMANAGER"] --> lib["Biblioteca XAVATAR<br/>(XDK, dentro do jogo)"]
+    end
+    lib -- "XamAvatar*" --> hooks["Hooks de avatar<br/>do nacho-recomp"]
+    lib -- "LDI* (LZX)" --> hooks
+    hooks --> manifest[("manifest.bin<br/>o avatar do seu perfil")]
+    hooks --> pack[("AvatarAssetPack.toc<br/>1.282 peças + animações")]
+    mgr --> pak[("data.pak<br/>animações de gameplay")]
+
+    classDef code fill:#1a0d3d,stroke:#29e3ff,color:#ffffff
+    classDef data fill:#2c1609,stroke:#ff7a18,color:#ffd0a0
+    class mgr,lib,hooks code
+    class manifest,pack,pak data
+```
+
+## Como usar
+
+### Requisitos
+
+- Windows 10/11 x64 com **Visual Studio 2026**: *Desenvolvimento para desktop com C++* e *Compilador C++ Clang
+  para Windows* (Clang 20 ou mais novo)
+- CMake 3.25+, Ninja, Git e Python 3
+- O seu pacote XBLA do **Doritos Crash Course** (title ID `58410A71`)
+- Para os avatares: a **atualização de sistema 17559** do Xbox 360 (versão USB) e o seu **perfil**, tirado do HD
+  do console
+
+### 1. Prepare o terminal
+
+```powershell
+. .\dev-shell.ps1
+```
+
+Ele carrega o shell de desenvolvedor do Visual Studio, coloca o Clang no PATH e tira dele o MSYS2/devkitPro/Cygwin.
+
+### 2. Compile o ReXGlue SDK (uma vez)
+
+```powershell
+git clone --recursive --branch v0.13.0 https://github.com/rexglue/rexglue-sdk.git
+cd rexglue-sdk
+cmake --preset win-amd64
+cmake --build out/build/win-amd64 --target install
+cd ..
+```
+
+### 3. Extraia o jogo
+
+```powershell
+python tools\stfs_extract.py "<caminho do seu pacote 58410A71>" assets
+```
+
+### 4. Compile
+
+```powershell
+cmake --preset win-amd64
+cmake --build --preset win-amd64-release
+```
+
+O build roda o `rexglue codegen` e depois compila todo o C++ gerado, então a primeira vez demora. Para iterar
+mais rápido, configure com `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
+
+### 5. Configure o seu avatar (opcional)
+
+```powershell
+python tools\prepare_avatar.py --pacote "<atualização>\$SystemUpdate\FFFE07DF00000002" --perfil "<perfil E000...>"
+```
+
+Isso gera `avatar/AvatarAssetPack.toc` e `avatar/manifest.bin`. Sem eles, os jogadores ganham avatares aleatórios.
+
+### 6. Jogue
+
+```powershell
+out\build\win-amd64\Release\dcc.exe --title.game_root=assets
+```
+
+Opções úteis: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolution_scale_y=2`,
+`--log.level=debug`.
 
 ## Estrutura
 
 ```
 nacho-recomp/
-├── CMakeLists.txt, CMakePresets.json
-├── dcc_manifest.toml     configuração do codegen (inclui a correção da jump table)
-├── dev-shell.ps1         prepara o terminal do Windows (VS 2026 + Clang, sem MSYS no PATH)
 ├── src/
-│   ├── main.cpp          app (gerado pelo rexglue init)
-│   ├── dcc_hooks.cpp     hooks do jogo (REX_HOOK / REX_DETOUR)
-│   └── avatar/           XamAvatar* e LDI* (adaptado do Kixenia)
-├── thirdparty/mspack/    libmspack (decodificador LZX)
-├── tools/                extratores (STFS, XEX, pak), grafo de chamadas, prepare_avatar.py
-├── re/                   mapa de classes do RTTI, imports, script do Ghidra
-└── docs/                 notas de engenharia reversa e imagens
-
-Locais (ignorados pelo git):
-├── assets/               arquivos do jogo (default.xex, data.pak, ...)  ← game root
-├── avatar/               AvatarAssetPack.toc + manifest.bin
-├── dumps/                dump XBLA, NAND, perfil, atualização do 360, pak extraído
-├── rexglue-sdk/          SDK (clone da tag v0.13.0)
-└── generated/, out/      código gerado e build
+│   ├── main.cpp            ponto de entrada do app
+│   ├── dcc_hooks.cpp       hooks do jogo (REX_HOOK / REX_DETOUR)
+│   └── avatar/             exports XamAvatar* e LDI* (adaptado do Kixenia)
+├── thirdparty/mspack/      libmspack (decodificador LZX)
+├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py
+├── re/                     mapa de classes do RTTI, lista de imports, script do Ghidra
+├── docs/                   notas de engenharia reversa
+├── dcc_manifest.toml       configuração do codegen (inclui uma jump table manual)
+└── dev-shell.ps1           terminal de build do Windows
 ```
 
-## Avatares
-
-O jogo desenha o avatar do perfil. O runtime precisa de dois arquivos na pasta `avatar/` (fora do git):
-
-```powershell
-python tools\prepare_avatar.py --pacote "<pasta da atualização>\$SystemUpdate\FFFE07DF00000002" --perfil "<perfil E000...>"
-```
-
-- `avatar/AvatarAssetPack.toc`: peças e animações de avatar do sistema (da atualização 17559 do 360)
-- `avatar/manifest.bin`: o avatar do seu perfil
-
-Sem o `manifest.bin` o jogador 1 ganha um avatar aleatório; os outros jogadores sempre ganham aleatórios.
-A pasta é procurada em `DCC_AVATAR_DIR`, em `./avatar` e ao lado da pasta `assets`.
-
-## Compilar no Windows
-
-Pré-requisitos: Visual Studio 2026 com **Desktop development with C++** e, em Optional,
-**C++ Clang Compiler for Windows** (precisa de Clang 20+). Use uma *x64 Developer PowerShell*:
-
-```powershell
-& 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1' -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-```
-
-1. SDK (uma vez só; a instalação registra o SDK pro CMake achar sozinho):
-
-   ```powershell
-   git clone --recursive --branch v0.13.0 https://github.com/rexglue/rexglue-sdk.git
-   cd rexglue-sdk
-   cmake --preset win-amd64
-   cmake --build out/build/win-amd64 --target install
-   ```
-
-2. Projeto (nesta pasta). O build roda o `rexglue codegen` sozinho e gera `generated/default`:
-
-   ```powershell
-   cmake --preset win-amd64
-   cmake --build --preset win-amd64-release
-   ```
-
-   O C++ gerado tem ~150 MB; a primeira compilação demora. Pra iterar mais rápido dá pra baixar a
-   otimização do código gerado com `-DREXGLUE_RECOMP_OPTIMIZATION=O1` no configure.
-
-3. Rodar:
-
-   ```powershell
-   out\build\win-amd64\Release\dcc.exe --title.game_root=assets
-   ```
-
-   Opções úteis: `--gpu.driver=vulkan` (o padrão no Windows é d3d12), `--log.level=debug`,
-   `--gpu.resolution_scale_x=2 --gpu.resolution_scale_y=2`.
-
-## Próximos passos
-
-- [ ] Seletor de perfil (gamertag, XUID e avatar por jogador; importar perfis do 360)
-- [ ] Criador de avatar (catálogo do pacote do sistema, cores, altura/peso)
-- [ ] Tela dividida com avatares dos perfis de cada controle
-- [ ] Melhorias: resolução, widescreen, FPS
-- [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
-- [ ] Tradução para português
+`assets/`, `avatar/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
+pelo git.
 
 ## Ferramentas
 
 | Script | O que faz |
 |---|---|
-| `tools/stfs_extract.py <pacote> <saída>` | Extrai pacotes STFS (CON/LIVE/PIRS) |
-| `tools/xex_info.py default.xex` | Headers do XEX: seções, imports, libs do XDK, compressão |
-| `tools/xex_unpack.py` + `tools/lzxdec.c` | Descriptografa e descomprime o XEX em `default_image.bin` |
-| `tools/pak_extract.py data.pak <saída> [--list]` | Extrai o `data.pak` (LZMA) |
-| `tools/callgraph.py generated/default callers <func>` | Quem chama uma função no C++ gerado |
-| `re/ghidra_apply_rtti_names.py` | Nomeia funções virtuais no Ghidra a partir do RTTI |
+| `tools/stfs_extract.py <pacote> <saída>` | Extrai pacotes STFS (CON / LIVE / PIRS) |
+| `tools/xex_info.py default.xex` | Mostra os headers do XEX: seções, imports, bibliotecas do XDK, compressão |
+| `tools/xex_unpack.py` + `tools/lzxdec.c` | Descriptografa e descomprime o XEX numa imagem de memória |
+| `tools/pak_extract.py data.pak <saída> [--list]` | Extrai o `data.pak` do jogo (LZMA) |
+| `tools/callgraph.py generated/default callers <func>` | Mostra quem chama uma função no C++ gerado |
+| `tools/prepare_avatar.py` | Monta a pasta `avatar/` a partir da atualização do sistema e de um perfil |
+| `re/ghidra_apply_rtti_names.py` | Nomeia as funções virtuais no Ghidra a partir do mapa RTTI |
 
-Compilar o `lzxdec` (usa o libmspack de `thirdparty/`):
-`gcc -O2 -Ithirdparty/mspack -o lzxdec tools/lzxdec.c thirdparty/mspack/lzxd.c thirdparty/mspack/system.c`
+## Roadmap
+
+- [x] Recompilar, compilar e chegar nos menus
+- [x] Gameplay com suporte a controle
+- [x] Avatares do Xbox 360 a partir do perfil do jogador
+- [ ] Seletor de perfil (gamertag, XUID e avatar por jogador; importar perfis do 360)
+- [ ] Criador de avatar (catálogo do pacote do sistema, cores, altura e peso)
+- [ ] Tela dividida com o avatar de cada controle
+- [ ] Melhorias: resolução, widescreen, FPS
+- [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
+- [ ] Tradução para português
+
+## Créditos
+
+- [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) e seus colaboradores, baseado no projeto
+  [Xenia](https://xenia.jp)
+- [XenonRecomp](https://github.com/hedge-dev/XenonRecomp), da hedge-dev, pioneiro da recompilação moderna de Xbox 360
+- [Kixenia](https://github.com/davicarlos/kixenia), de davicarlos, cuja pesquisa e código de avatar estão em `src/avatar/`
+- [libmspack](https://www.cabextract.org.uk/libmspack/), de Stuart Caie
+- *Doritos Crash Course*, da Wanako Games / Behaviour Interactive, publicado pela Microsoft Game Studios
 
 ## Licença
 
-O código deste projeto é distribuído sob a [GNU GPL v3](LICENSE). Os componentes de terceiros mantêm as
-licenças deles (tabela abaixo).
-
-## Aviso legal
-
-Este repositório **não contém** arquivos do jogo nem de sistema do Xbox 360: nada de `default.xex`, `data.pak`,
-código gerado pelo recompilador, executáveis compilados ou assets de avatar. Para usar, você precisa da sua própria
-cópia do Doritos Crash Course (XBLA), e, para os avatares, da atualização de sistema do 360 e do seu perfil.
-
-Doritos Crash Course pertence aos seus respectivos donos (Microsoft Game Studios, Wanako Games / Behaviour
-Interactive, Frito-Lay). Este é um projeto de fãs, sem vínculo com nenhum deles.
-
-### Código de terceiros
+O nacho-recomp é distribuído sob a [GNU GPL v3](LICENSE). O código de terceiros mantém a licença dele:
 
 | Pasta | Origem | Licença |
 |---|---|---|
-| `src/avatar/` | adaptado do [Kixenia](https://github.com/davicarlos/kixenia) / Xenia | BSD (`src/avatar/LICENSE.kixenia`) |
-| `thirdparty/mspack/` | [libmspack](https://www.cabextract.org.uk/libmspack/) | LGPL-2.1 (`COPYING.LIB`) |
-| SDK (dependência, não incluído) | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) | BSD-3-Clause |
+| `src/avatar/` | adaptado do Kixenia / Xenia | BSD (`src/avatar/LICENSE.kixenia`) |
+| `thirdparty/mspack/` | libmspack | LGPL-2.1 (`COPYING.LIB`) |
+| SDK (dependência, não incluído) | ReXGlue SDK | BSD-3-Clause |
+
+### Aviso legal
+
+Este repositório **não contém** arquivos do jogo nem do sistema do Xbox 360: nada de `default.xex`, `data.pak`,
+código gerado pelo recompilador, executáveis compilados ou assets de avatar. Você precisa da sua própria cópia do
+Doritos Crash Course e, para os avatares, da atualização de sistema do 360 e do seu perfil.
+
+Doritos Crash Course e Doritos pertencem aos seus respectivos donos (Frito-Lay, Microsoft, Wanako Games /
+Behaviour Interactive). O nacho-recomp é um projeto de fãs, sem vínculo com nenhum deles.
