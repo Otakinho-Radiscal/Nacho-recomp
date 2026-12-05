@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepara a pasta avatar/ que o port usa para desenhar o avatar do jogador.
 
-Uso:
+Uso (as opções também aceitam --package, --profile e --out):
   python3 tools/prepare_avatar.py --pacote "<...>/$SystemUpdate/FFFE07DF00000002" \
                                   --perfil "<...>/E000XXXXXXXXXXXX" [--saida avatar]
 
@@ -40,9 +40,9 @@ def manifest_from_gpd(gpd):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--pacote', required=True)
-    ap.add_argument('--perfil', required=True)
-    ap.add_argument('--saida', default='avatar')
+    ap.add_argument('--pacote', '--package', dest='pacote', required=True)
+    ap.add_argument('--perfil', '--profile', dest='perfil', required=True)
+    ap.add_argument('--saida', '--out', dest='saida', default='avatar')
     a = ap.parse_args()
     os.makedirs(a.saida, exist_ok=True)
 
