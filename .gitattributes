@@ -1,0 +1,6 @@
+# Normaliza quebras de linha (o projeto é editado no Windows e no Linux)
+* text=auto
+*.ps1 text eol=crlf
+*.sh text eol=lf
+*.png binary
+*.bin binary

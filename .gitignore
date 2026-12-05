@@ -1,0 +1,34 @@
+# ----------------------------------------------------------------------------
+# NUNCA versionar: arquivos do jogo, dumps do console e dados pessoais
+# ----------------------------------------------------------------------------
+# arquivos do jogo (default.xex, data.pak, ...)
+assets/
+# dump XBLA, NAND (tem a keyvault!), perfil, atualização do 360, pak extraído
+dumps/
+# AvatarAssetPack.toc (Microsoft) + manifest do seu avatar
+/avatar/
+
+# Por segurança, se algo for extraído de novo na raiz
+Doritos Crash Course*/
+xbox stuff/
+console_hdd/
+pak_extracted/
+*.bin
+
+# ----------------------------------------------------------------------------
+# Build e código gerado (o build regenera; o C++ gerado é o código do jogo)
+# ----------------------------------------------------------------------------
+generated/
+out/
+.cache/
+compile_commands.json
+
+# SDK (repositório próprio: github.com/rexglue/rexglue-sdk, tag v0.13.0)
+rexglue-sdk/
+
+# Python
+__pycache__/
+*.pyc
+
+# Saídas do app do Claude
+Claude outputs/
