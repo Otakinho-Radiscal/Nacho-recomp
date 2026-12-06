@@ -1,0 +1,111 @@
+diff --git a/include/rex/kernel/kernel_settings.h b/include/rex/kernel/kernel_settings.h
+index a115761..39d5458 100644
+--- a/include/rex/kernel/kernel_settings.h
++++ b/include/rex/kernel/kernel_settings.h
+@@ -24,6 +24,10 @@ class REX_KERNEL_API KernelSettings final : public SettingOwner {
+   REX_SETTING(u32, user_language, 1, "XLanguage ID, 0 follows the host language", kLockedInGame);
+   REX_SETTING(u32, user_country, 103, "Console country code", kLockedInGame);
+   REX_SETTING(u32, license_mask, 0, "Content license mask", kLockedInGame);
++  REX_SETTING(std::string, profile_name, "User", "Gamertag of the signed-in profile",
++              kLockedInGame);
++  REX_SETTING(std::string, profile_xuid, "B13EBABEBABEBABE",
++              "XUID of the signed-in profile, 16 hexadecimal digits", kLockedInGame);
+   REX_SETTING(std::string, command_line, "", "Arguments the title sees after default.xex",
+               kLockedInGame);
+   REX_SETTING(std::string, debug_text_encoding, "utf8",
+diff --git a/include/rex/xam/title_lifecycle.h b/include/rex/xam/title_lifecycle.h
+index cd90f9a..31caf9b 100644
+--- a/include/rex/xam/title_lifecycle.h
++++ b/include/rex/xam/title_lifecycle.h
+@@ -82,6 +82,14 @@ REX_DECLARE_INTERFACE(IXAMTitleLifecycle, 3)
+ 
+   virtual void SetTitleLanguage(rex::kernel::XLanguage language) = 0;
+ 
++  /**
++   * Sets the signed-in profile of the title.
++   *
++   * @param xuid The XUID of the profile.
++   * @param name The gamertag of the profile.
++   */
++  virtual void SetProfile(u64 xuid, std::string_view name) = 0;
++
+   /** Disconnects the systems AttachSystems connected. */
+   virtual void DetachSystems() = 0;
+ 
+diff --git a/include/rex/xam/user_profile.h b/include/rex/xam/user_profile.h
+index 5ce75bf..948a8b2 100644
+--- a/include/rex/xam/user_profile.h
++++ b/include/rex/xam/user_profile.h
+@@ -261,6 +261,14 @@ class UserProfile {
+   }
+ 
+   u64 GetXUID() const { return xuid_; }
++  /**
++   * Sets the XUID and gamertag of the profile. Saves and title settings are kept per XUID and per
++   * name, so call before the title opens any.
++   */
++  void SetIdentity(u64 xuid, std::string name) {
++    xuid_ = xuid;
++    name_ = std::move(name);
++  }
+ 
+   std::string GetName() const { return name_; }
+ 
+diff --git a/src/kernel/title_state.cpp b/src/kernel/title_state.cpp
+index c90ac73..86e1686 100644
+--- a/src/kernel/title_state.cpp
++++ b/src/kernel/title_state.cpp
+@@ -1,4 +1,5 @@
+ #include <atomic>
++#include <charconv>
+ #include <bit>
+ #include <format>
+ #include <system_error>
+@@ -823,6 +824,20 @@ Result<void> TitleState::CreateXAM() {
+     return attached;
+   }
+   xam_->SetTitleLanguage(user_language_);
++  {
++    const KernelSettings& settings = GetKernelSettings();
++    const std::string xuid_text = settings.profile_xuid.Get();
++    u64 xuid = 0;
++    const auto [end, ec] =
++        std::from_chars(xuid_text.data(), xuid_text.data() + xuid_text.size(), xuid, 16);
++    // A title rejects any XUID with bits 54 or 55 set (mask 0x00C0000000000000).
++    if (ec != std::errc() || end != xuid_text.data() + xuid_text.size() || xuid == 0 ||
++        (xuid & 0x00C0000000000000ull)) {
++      REXSYS_WARN("kernel.profile_xuid {} is not a valid XUID, using B13EBABEBABEBABE", xuid_text);
++      xuid = 0xB13EBABEBABEBABEull;
++    }
++    xam_->SetProfile(xuid, settings.profile_name.Get());
++  }
+   return {};
+ }
+ 
+diff --git a/src/xam/xam_title_lifecycle.cpp b/src/xam/xam_title_lifecycle.cpp
+index babb56e..03e3b79 100644
+--- a/src/xam/xam_title_lifecycle.cpp
++++ b/src/xam/xam_title_lifecycle.cpp
+@@ -29,6 +29,10 @@ void XAMTitleLifecycle::SetTitleLanguage(rex::kernel::XLanguage language) {
+   state_->SetUserLanguage(language);
+ }
+ 
++void XAMTitleLifecycle::SetProfile(u64 xuid, std::string_view name) {
++  state_->GetUserProfile().SetIdentity(xuid, std::string(name));
++}
++
+ void XAMTitleLifecycle::DetachSystems() {
+   if (state_) {
+     state_->DetachInput();
+diff --git a/src/xam/xam_title_lifecycle.h b/src/xam/xam_title_lifecycle.h
+index 38e12f0..bf47963 100644
+--- a/src/xam/xam_title_lifecycle.h
++++ b/src/xam/xam_title_lifecycle.h
+@@ -28,6 +28,7 @@ class XAMTitleLifecycle final : public IXAMTitleLifecycle, public IXAMTitleServi
+   void AttachSystems(rex::ui::IUISystem* ui, rex::hid::IInputSystem* input,
+                      const VideoMode& video_mode) override;
+   void SetTitleLanguage(rex::kernel::XLanguage language) override;
++  void SetProfile(u64 xuid, std::string_view name) override;
+   void DetachSystems() override;
+   void ShutdownSockets() override;
+   void DestroyApps() override;
