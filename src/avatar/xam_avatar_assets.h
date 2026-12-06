@@ -128,6 +128,100 @@ X_HRESULT GetAssets(const uint8_t* manifest, uint16_t component_mask,
                     uint32_t flags, uint32_t result_buffer_ptr,
                     uint32_t gpu_resource_buffer_ptr);
 
+// The avatar of a manifest built on the host, for the emulator's own UI: the
+// same components XamAvatarGetAssets gives a title, read back out of the
+// buffers into plain arrays.
+struct HostAvatarMesh {
+  uint32_t component = 0;  // index into HostAvatar::components
+  uint32_t vertex_type = 0;
+  // Per vertex: position, unit normal and the texture coordinate sets
+  // (vertex_type of them, up to 7).
+  std::vector<std::array<float, 3>> positions;
+  std::vector<std::array<float, 3>> normals;
+  std::vector<std::array<float, 14>> uvs;
+  // The raw packed fields at +0x10, +0x14 and +0x18 of each vertex.
+  std::vector<std::array<uint32_t, 3>> packed;
+  std::vector<uint16_t> indices;
+  struct Subset {
+    uint32_t type = 0;
+    uint32_t id = 0;
+    uint16_t a = 0, b = 0;
+    uint32_t c = 0;
+    std::array<float, 4> color = {};
+  };
+  std::vector<Subset> subsets;
+};
+struct HostAvatarTexture {
+  uint32_t format = 0;
+  uint32_t width = 0, height = 0;
+  uint32_t slices = 0, slice_size = 0;
+  // The texture as the GPU buffer holds it (DXT blocks, maybe tiled).
+  std::vector<uint8_t> data;
+  // The first slice decoded, width * height RGBA bytes; empty when the
+  // format isn't one the pack uses.
+  std::vector<uint8_t> rgba;
+};
+struct HostAvatarComponent {
+  uint16_t mask = 0;
+  std::array<uint8_t, 16> id = {};
+  std::vector<HostAvatarTexture> textures;
+};
+// A bone of the stock skeleton in model space (the coordinates the meshes
+// are in): |rest| as the meshes are modelled, |posed| with the manifest's
+// height and weight applied, which is what moves the meshes.
+struct HostAvatarBone {
+  uint32_t parent = 0xFF;
+  std::array<float, 3> rest_position = {};
+  std::array<float, 4> rest_rotation = {0, 0, 0, 1};
+  std::array<float, 3> position = {};
+  std::array<float, 4> rotation = {0, 0, 0, 1};
+  std::array<float, 3> scale = {1, 1, 1};
+};
+// A key of an item's animation (block 1) for one bone: local to its
+// parent, on top of the rest pose (the position added to the rest offset,
+// the rotation after the rest rotation).
+struct HostAnimationKey {
+  std::array<float, 3> position = {};
+  std::array<float, 4> rotation = {0, 0, 0, 1};
+  std::array<float, 3> scale = {1, 1, 1};
+};
+// The animation an animated prop carries: the whole avatar (the stock
+// skeleton's bones) and the prop's own skeleton, a key per bone and frame.
+struct HostAvatarAnimation {
+  float fps = 30.0f;
+  uint32_t frames = 0;
+  uint32_t body_bones = 0, prop_bones = 0;
+  std::vector<HostAnimationKey> body;  // frames * body_bones
+  std::vector<HostAnimationKey> prop;  // frames * prop_bones
+};
+struct HostAvatar {
+  std::vector<HostAvatarComponent> components;
+  std::vector<HostAvatarMesh> meshes;
+  std::vector<HostAvatarBone> bones;
+  // A prop with a skeleton of its own (component 0x1000): its bones, the
+  // meshes of that component skinned to them, and its animation.
+  std::vector<HostAvatarBone> prop_bones;
+  HostAvatarAnimation animation;
+};
+
+// Decodes the animation block (STRB block 1) of an item; |block| is the
+// block's body.
+bool DecodeHostAnimation(std::span<const uint8_t> block,
+                         HostAvatarAnimation* out);
+
+// STRBs of avatar items by asset id, for assets that aren't installed (the
+// awards a game ships, before they are earned).
+using HostAssetMap = std::map<std::array<uint8_t, 16>, std::vector<uint8_t>>;
+
+// Builds every component of |manifest| into |out| through guest memory the
+// way GetAssets fills a title's buffers, from the AvatarAssetPack at
+// dcc::AvatarPackPath() (|fallback_package| is ignored). Assets in
+// |extra_assets| are taken from there before the installed items. Safe to
+// call from any host thread: the title's GetAssets waits for it.
+bool BuildHostAvatar(const uint8_t* manifest, HostAvatar* out,
+                     const std::filesystem::path& fallback_package = {},
+                     const HostAssetMap* extra_assets = nullptr);
+
 }  // namespace avatar
 }  // namespace xam
 }  // namespace kernel
