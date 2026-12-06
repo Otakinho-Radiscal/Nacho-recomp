@@ -75,6 +75,7 @@ endif ()
 
 # Host sources. src/main.cpp stays on the executable.
 set(DCC_HOST_SOURCES
+    src/autosave.cpp
     src/dcc_hooks.cpp
     src/xam/xam_ui_exports.cpp
     src/profile/profile_store.cpp

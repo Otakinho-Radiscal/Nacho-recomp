@@ -50,6 +50,9 @@ The repository holds no game files. You bring your own copy of the game.
   *Achievements* button opens the achievements screen (also on F7)
 - **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
   installs from a folder
+- **Progress saved between races**: an improved best time is written when you leave the results (next
+  level, replay or a level from the list), so closing the game no longer loses the races since the last
+  visit to the main menu
 - **Controllers**: Xbox and PS4 pads through SDL3
 - **Direct3D 12 and Vulkan** renderers, with resolution scaling
 - **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
@@ -208,6 +211,7 @@ Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `d
 nacho-recomp/
 ├── src/
 │   ├── main.cpp            app entry point
+│   ├── autosave.cpp        saves the progress when you leave the results of a race
 │   ├── dcc_hooks.cpp       game hooks (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
 │   │   └── ui/             avatar editor overlay and CPU avatar renderer
