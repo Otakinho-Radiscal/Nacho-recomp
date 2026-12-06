@@ -8,7 +8,7 @@
 // Nomes de classe vêm do RTTI do binário (re/vtable_slots.tsv) e as notas de
 // engenharia reversa estão em docs/engenharia-reversa.md.
 
-#include "generated/default/dcc_funcs.h"
+#include "dcc_funcs.h"
 
 #include <rex/ppc/hook.h>
 
