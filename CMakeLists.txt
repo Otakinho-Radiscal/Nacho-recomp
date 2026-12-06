@@ -13,15 +13,81 @@ if (REXSDK_DIR)
 else ()
   find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif ()
-rexglue_project(dcc OUTPUT_DIR generated/default)
+# Which game assets/default.xex is: the original release, or the one patched
+# with the title update (tools/apply_title_update.py). The function addresses
+# differ between the two, so each has its own manifest and generated code:
+#   0.0.0.2  original      dcc_manifest.toml     -> generated/default
+#   0.0.2.2  title update  dcc_tu_manifest.toml  -> generated/tu
+function (dcc_xex_version xex out_var)
+  set(${out_var} "" PARENT_SCOPE)
+  if (NOT EXISTS "${xex}")
+    return()
+  endif ()
+  file(READ "${xex}" head LIMIT 24 HEX)
+  if (NOT head MATCHES "^58455832") # XEX2
+    return()
+  endif ()
+  string(SUBSTRING "${head}" 40 8 count)
+  math(EXPR count "0x${count}")
+  if (count LESS 1)
+    return()
+  endif ()
+  math(EXPR table_size "${count} * 8")
+  file(READ "${xex}" table OFFSET 24 LIMIT ${table_size} HEX)
+  math(EXPR last "${count} - 1")
+  foreach (i RANGE ${last})
+    math(EXPR pos "${i} * 16")
+    string(SUBSTRING "${table}" ${pos} 8 key)
+    if (key STREQUAL "00040006") # execution info: media ID, then the version
+      math(EXPR pos "${pos} + 8")
+      string(SUBSTRING "${table}" ${pos} 8 offset)
+      math(EXPR offset "0x${offset} + 4")
+      file(READ "${xex}" v OFFSET ${offset} LIMIT 4 HEX)
+      math(EXPR major "(0x${v} >> 28) & 0xF")
+      math(EXPR minor "(0x${v} >> 24) & 0xF")
+      math(EXPR build "(0x${v} >> 8) & 0xFFFF")
+      math(EXPR qfe "0x${v} & 0xFF")
+      set(${out_var} "${major}.${minor}.${build}.${qfe}" PARENT_SCOPE)
+      return()
+    endif ()
+  endforeach ()
+endfunction ()
+
+set(DCC_XEX "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex")
+dcc_xex_version("${DCC_XEX}" DCC_XEX_VERSION)
+if (EXISTS "${DCC_XEX}")
+  # Applying or reverting the update reconfigures the build by itself.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DCC_XEX}")
+endif ()
+if (DCC_XEX_VERSION STREQUAL "0.0.2.2")
+  set(DCC_TITLE_UPDATE ON)
+  rexglue_project(dcc_tu OUTPUT_DIR generated/tu)
+elseif (DCC_XEX_VERSION STREQUAL "" OR DCC_XEX_VERSION STREQUAL "0.0.0.2")
+  set(DCC_TITLE_UPDATE OFF)
+  rexglue_project(dcc OUTPUT_DIR generated/default)
+else ()
+  message(FATAL_ERROR "assets/default.xex is version ${DCC_XEX_VERSION}; nacho-recomp knows "
+                      "0.0.0.2 (the original) and 0.0.2.2 (the title update)")
+endif ()
+if (DCC_XEX_VERSION)
+  message(STATUS "Doritos Crash Course ${DCC_XEX_VERSION} (title update: ${DCC_TITLE_UPDATE})")
+endif ()
 
 # Host sources. src/main.cpp stays on the executable.
 set(DCC_HOST_SOURCES
+    src/autosave.cpp
     src/dcc_hooks.cpp
+    src/xam/xam_ui_exports.cpp
+    src/profile/profile_store.cpp
+    src/profile/profile_picker.cpp
+    src/ui/ui_common.cpp
     # Avatares (XamAvatar* + LDI*), adaptado do Kixenia
     src/avatar/xam_avatar_exports.cpp
     src/avatar/xam_avatar_assets.cpp
-    src/avatar/lzx_frame.cpp)
+    src/avatar/lzx_frame.cpp
+    # Avatar editor overlay (F6), adapted from Kixenia's
+    src/avatar/ui/avatar_render.cpp
+    src/avatar/ui/avatar_editor.cpp)
 
 # libmspack (LGPL 2.1): só o decodificador LZX, para LDI* e os assets de avatar
 add_library(dcc_mspack STATIC thirdparty/mspack/lzxd.c thirdparty/mspack/system.c)
@@ -32,6 +98,7 @@ set_target_properties(dcc_mspack PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(dcc_common OBJECT ${DCC_HOST_SOURCES})
 rexglue_setup_host_library(dcc_common)
 target_include_directories(dcc_common PRIVATE src/avatar)
+target_compile_definitions(dcc_common PRIVATE DCC_TITLE_UPDATE=$<BOOL:${DCC_TITLE_UPDATE}>)
 target_link_libraries(dcc_common PRIVATE dcc_mspack)
 if (WIN32)
   # getenv/fopen "inseguros" do CRT: avisos sem importância aqui
@@ -46,4 +113,5 @@ else ()
 endif ()
 
 rexglue_setup_target(dcc)
+target_compile_definitions(dcc PRIVATE DCC_TITLE_UPDATE=$<BOOL:${DCC_TITLE_UPDATE}>)
 target_link_libraries(dcc PRIVATE dcc_common dcc_mspack)

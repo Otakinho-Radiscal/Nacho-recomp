@@ -205,3 +205,46 @@ GetAssetsResultSize, GetAssets, LoadAnimation, GetMetadataRandom, GetMetadataSig
 - **2026-12-05 11:35 — confirmado no Windows (D3D12):** o avatar do perfil aparece e anima na gameplay.
   Log limpo: init, manifest do usuário 0, 16 GetAssets = 0, nenhum aviso de avatar. `XamAvatarLoadAnimation`
   não foi chamado nessa sessão — as animações de gameplay são as Cal3D do próprio jogo (`art/_avatar/*.caf`).
+
+## Save do progresso (2026-12-06)
+
+O jogo só grava o progresso no menu principal: o script do menu chama o nativo `WritePendingProfiles`, que
+grava cada jogador logado com a flag "progresso mudou" ligada. Quem jogava fase atrás de fase sem voltar ao menu
+e fechava o jogo perdia tudo desde a última volta ao menu.
+
+`src/autosave.cpp` faz essa mesma gravação quando o jogador sai do resultado, para não gravar durante a
+comemoração do avatar: antes dos nativos `SetLvlConfNextLevel` (próxima fase), `SetLvlConfReplay` (jogar de
+novo) e `SetLvlConfTrack` (fase escolhida na lista), grava quem tem a flag ligada. Se o perfil já tem uma
+gravação em andamento, espera ela terminar no tick do perfil e tenta de novo; se essa gravação desligou a flag,
+o progresso já foi junto e não há mais nada a fazer.
+
+| | Update (0.0.2.2) | Original (0.0.0.2) |
+|---|---|---|
+| `SetLvlConfNextLevel` (GUIXA) | `sub_829DB2B0` (slot 0x1BC) | `sub_821A3368` (slot 0x1B4) |
+| `SetLvlConfReplay` | `sub_829DB250` (0x1C0) | `sub_821A33C8` (0x1B8) |
+| `SetLvlConfTrack` | `sub_829DCF18` (0x1C8) | `sub_821A35D8` (0x1C0) |
+| `WritePendingProfiles` | `sub_829DBCF0` (0x27C) | `sub_821A1FD0` (0x26C) |
+| Grava um jogador (o que `WritePendingProfiles` chama) | `sub_8297BE00` | `sub_82231BF0` |
+| Tick do perfil (slot 0x20 do objeto em `+1096`, roda todo frame) | `sub_8297D6E8` | `sub_822317D0` |
+| Resultado da corrida local (GAMEXA vf 0xA8, roda todo frame) | `sub_829D2880` | `sub_821B2518` |
+| Resultado da corrida via NETMANXA (vf 0xCC) | `sub_82987048` | `sub_8222D0F8` |
+| Array dos 4 objetos de jogador | `[0x82C047A0]` | `[0x82B5CAA4]` |
+| Flag "progresso mudou" (byte) | `+5708` | `+2572` |
+| Gravações assíncronas do perfil em andamento (0 = parado) | `+2148`, `+2156` | `+2152` |
+| Estado do save `dcc_game_progress` (0 = parado) | `+14376` | — |
+
+- Logado: vtable slot 1 do objeto em `+1096`. A flag é ligada pelas duas funções de resultado quando o melhor
+  tempo de uma fase melhora (`sub_8297BA18(jogador, fase, tempo)` no update). Quem desliga é o próprio jogo,
+  quando a gravação das profile settings termina bem: o poll `sub_8295E730` chama o slot 0x1C
+  (`sub_8297ABB8`), que zera `+5708`. Só `sub_8297BE00` faz essa gravação (slot 0x14, `sub_8295DD18`, 152 bytes).
+- Nativos da UI: a tabela de nomes fica em `0x82B43A58` no update (32 bytes por entrada); o ponteiro em `+16` é
+  preenchido no boot e aponta para um thunk de vcall (`lwz r12,0(r4); lwz r11,slot(r12)`) da vtable de GUIXA
+  (`0x8214CEB4` no update, `0x8213BB34` no original). Ex. no update: `IsDLCLoaded` 0x2E0, `HasDlc` 0x2E4,
+  `SaveOverwrite` 0x318. Os slots do original ficam 2 antes até `SetLvlConfTrack` (o update incluiu
+  `ContinueWithoutSave` e `TryAgainToSaveSettings` antes deles) e 4 antes em `WritePendingProfiles`.
+- Teste no container (update): com a flag ligada na seleção de fases, apertar A em uma fase gravou
+  `dcc_game_progress` e as profile settings antes de a fase carregar; com uma gravação em andamento, o save
+  esperou ela terminar e gravou logo depois. Próxima fase e jogar de novo usam o mesmo caminho, mas não deu
+  para terminar uma fase no container para testar.
+- No primeiro teste no Windows, uma gravação do próprio jogo começou no mesmo frame do A na tela de resultado
+  (o `63E83FFF` e o `dcc_game_progress` foram gravados nesse instante).

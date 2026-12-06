@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 
+#include <rex/kernel/object/notification_broadcaster.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
@@ -27,6 +28,8 @@
 #include <rex/module.h>
 #include <rex/ppc/hook.h>
 
+#include "avatar_profile.h"
+#include "../profile/profile_store.h"
 #include "lzx_frame.h"
 #include "xam_avatar_assets.h"
 #include "xe_compat.h"
@@ -62,6 +65,10 @@ static std::filesystem::path FindAvatarFile(const char* name) {
 
 std::filesystem::path AvatarPackPath() {
   return FindAvatarFile("AvatarAssetPack.toc");
+}
+
+std::filesystem::path AvatarDir() {
+  return FindAvatarFile("manifest.bin").parent_path();
 }
 
 }  // namespace dcc
@@ -104,7 +111,7 @@ bool LoadManifest(uint32_t user_index, uint8_t* out) {
     std::array<uint8_t, avatar::kManifestSize> manifest{};
     bool ok = false;
     if (user_index == 0) {
-      const auto path = dcc::FindAvatarFile("manifest.bin");
+      const auto path = dcc::ActiveManifestPath();
       std::ifstream in(path, std::ios::binary);
       if (in.read(reinterpret_cast<char*>(manifest.data()), manifest.size())) {
         REXLOG_INFO("Avatar: manifest do usuário 0 lido de '{}'", path.string());
@@ -121,6 +128,85 @@ bool LoadManifest(uint32_t user_index, uint8_t* out) {
   std::memcpy(out, found->second.data(), avatar::kManifestSize);
   return true;
 }
+
+std::array<uint32_t, 4> manifest_revisions{};
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// O avatar de cada jogador, para o editor (avatar_profile.h)
+// ---------------------------------------------------------------------------
+namespace dcc {
+
+bool GetUserManifest(uint32_t user, uint8_t* out) {
+  return user < 4 && LoadManifest(user, out);
+}
+
+bool SaveUserManifest(uint32_t user, const uint8_t* manifest, std::string* error) {
+  if (user >= 4) {
+    return false;
+  }
+  if (user == 0) {
+    const auto path = ActiveManifestPath();
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    const auto original = path.parent_path() / "manifest.orig.bin";
+    if (std::filesystem::exists(path, ec) && !std::filesystem::exists(original, ec)) {
+      std::filesystem::copy_file(path, original, ec);
+    }
+    // A read-only manifest.bin (copied off a console dump) can still be replaced.
+    std::filesystem::permissions(path, std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add, ec);
+    const auto temp = path.parent_path() / "manifest.bin.tmp";
+    {
+      std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+      if (!out.write(reinterpret_cast<const char*>(manifest), avatar::kManifestSize)) {
+        if (error) {
+          *error = "could not write " + temp.string();
+        }
+        return false;
+      }
+    }
+    std::filesystem::rename(temp, path, ec);
+    if (ec) {
+      // Windows refuses to rename over a file that is open elsewhere.
+      std::filesystem::copy_file(temp, path, std::filesystem::copy_options::overwrite_existing,
+                                 ec);
+      std::error_code ignored;
+      std::filesystem::remove(temp, ignored);
+      if (ec) {
+        if (error) {
+          *error = "could not write " + path.string() + ": " + ec.message();
+        }
+        return false;
+      }
+    }
+    REXLOG_INFO("Avatar: manifest do usuário 0 salvo em '{}'", path.string());
+  }
+  {
+    std::lock_guard lock(manifest_mutex);
+    std::array<uint8_t, avatar::kManifestSize> copy;
+    std::memcpy(copy.data(), manifest, copy.size());
+    manifests[user] = copy;
+    ++manifest_revisions[user];
+  }
+  // XN_SYS_AVATARCHANGED (XNID(4, XNOTIFY_SYSTEM, 0x17)), with the users whose
+  // avatar changed as bits: the game's AVATARMODELMANAGER (vf11, 0x82395A08)
+  // asks for those manifests again and rebuilds the avatars in place.
+  if (auto* runtime = REX_RUNTIME()) {
+    runtime->GetNotificationBroadcaster().BroadcastNotification(0x00040017, 1u << user);
+  }
+  return true;
+}
+
+uint32_t UserManifestRevision(uint32_t user) {
+  std::lock_guard lock(manifest_mutex);
+  return user < 4 ? manifest_revisions[user] : 0;
+}
+
+}  // namespace dcc
+
+namespace {
 
 // ---------------------------------------------------------------------------
 // XamAvatar*

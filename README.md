@@ -40,18 +40,30 @@ The repository holds no game files. You bring your own copy of the game.
 
 ## Features
 
-- 🔺 **Native build**: 26,011 PowerPC functions translated to C++, no emulator involved
-- 🧍 **Your Xbox 360 avatar**: read from your profile and built from the console's own avatar asset pack
-- 🎮 **Controllers**: Xbox and PS4 pads through SDL3
-- 🖥️ **Direct3D 12 and Vulkan** renderers, with resolution scaling
-- 🛠️ **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
+- **Native build**: 26,011 PowerPC functions translated to C++, no emulator involved
+- **Your Xbox 360 avatar**: read from your profile and built from the console's own avatar asset pack
+- **Avatar editor**: press **F6** (or **Back + Y** on the controller) in game to change your avatar, with
+  a 3D preview, and the game swaps it in on the spot
+- **Profiles**: a "Who's playing?" screen when the game starts; each profile has its own gamertag, XUID, avatar,
+  saves and achievements, and Xbox 360 profiles can be imported
+- **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
+  *Achievements* button opens the achievements screen (also on F7)
+- **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
+  installs from a folder
+- **Progress saved between races**: an improved best time is written when you leave the results (next
+  level, replay or a level from the list), so closing the game no longer loses the races since the last
+  visit to the main menu
+- **Controllers**: Xbox and PS4 pads through SDL3
+- **Direct3D 12 and Vulkan** renderers, with resolution scaling
+- **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
   Ghidra script
 
 ## How avatars work
 
 The game links Microsoft's `XAVATAR` library, which asks the console's system software for the signed-in
-profile's avatar. On PC, nacho-recomp answers those
-requests itself:
+profile's avatar. On PC, nacho-recomp answers those requests itself. When the avatar editor saves, it sends the
+game the console's "avatar changed" notification (`XN_SYS_AVATARCHANGED`), and the game asks for the avatar
+again:
 
 ```mermaid
 flowchart LR
@@ -63,10 +75,12 @@ flowchart LR
     hooks --> manifest[("manifest.bin<br/>your profile's avatar")]
     hooks --> pack[("AvatarAssetPack.toc<br/>1,282 parts + animations")]
     mgr --> pak[("data.pak<br/>gameplay animations")]
+    editor["Avatar editor<br/>(F6)"] -- saves --> manifest
+    editor -. "XN_SYS_AVATARCHANGED" .-> mgr
 
     classDef code fill:#1a0d3d,stroke:#29e3ff,color:#ffffff
     classDef data fill:#2c1609,stroke:#ff7a18,color:#ffd0a0
-    class mgr,lib,hooks code
+    class mgr,lib,hooks,editor code
     class manifest,pack,pak data
 ```
 
@@ -93,15 +107,26 @@ It loads the Visual Studio developer shell, puts Clang on the PATH and removes M
 ```powershell
 git clone --recursive --branch v0.13.0 https://github.com/rexglue/rexglue-sdk.git
 cd rexglue-sdk
+git apply ..\patches\rexglue-sdk\0001-xam-profile-name-and-xuid-settings.patch ..\patches\rexglue-sdk\0002-xam-content-copy-root-name.patch
 cmake --preset win-amd64
 cmake --build out/build/win-amd64 --target install
 cd ..
 ```
 
+The first patch lets the game see the gamertag and XUID of the profile you pick (ReXGlue has one fixed "User"
+profile). The second fixes saving with the title update: ReXGlue read the save's name after the game had
+already reused the memory that held it.
+
 ### 3. Extract the game
 
 ```powershell
 python tools\stfs_extract.py "<path to your 58410A71 package>" assets
+```
+
+Then extract the achievement names and icons for the achievements screen:
+
+```powershell
+rexglue-sdk\out\install\win-amd64\bin\rexglue.exe init achievements assets\default.xex assets\metadata
 ```
 
 ### 4. Build
@@ -114,15 +139,62 @@ cmake --build --preset win-amd64-release
 The build runs `rexglue codegen` and then compiles all of the generated C++, so the first one takes a while.
 For faster iteration, configure with `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
 
-### 5. Set up your avatar (optional)
+### 5. Set up avatars and profiles (optional)
 
 ```powershell
 python tools\prepare_avatar.py --package "<update>\$SystemUpdate\FFFE07DF00000002" --profile "<profile E000...>"
 ```
 
-This writes `avatar/AvatarAssetPack.toc` and `avatar/manifest.bin`. Without them, players get random avatars.
+This writes `avatar/AvatarAssetPack.toc`, the parts every avatar is built from, and `avatar/manifest.bin`, your
+profile's avatar. Without them, players get random avatars.
 
-### 6. Play
+When the game starts it asks who's playing. Pick a profile or make one (its avatar is random, except for the first,
+which gets `avatar/manifest.bin`). Profiles live in `profiles/<gamertag>/`. The first profile to play also takes the progress,
+achievements and saves the game kept before there were profiles. To bring an Xbox 360 profile with its
+XUID, avatar and Doritos Crash Course achievements:
+
+```powershell
+python tools\import_profile.py "<profile E000...>" --gamertag "<your gamertag>"
+```
+
+The gamertag can't be read from the package (it's in the profile's encrypted Account file), so pass it with
+`--gamertag`. To skip the "Who's playing?" screen, set the environment variable `DCC_PROFILE` to a gamertag.
+
+To change the avatar, press **F6** (or **Back + Y**) while playing. The editor follows the Xbox 360 one (*My
+features*, *My style*, *Choose a new avatar*) and works with the controller, the keyboard (arrows, Enter, Esc,
+Ctrl+Z, Q/E to turn) or the mouse. *Save and exit* writes the profile's `manifest.bin`; the first save
+keeps the old file as `manifest.orig.bin`. Saved outfits go in the profile's `outfits/`. The game's controls are paused while the
+editor is open.
+
+### 6. Title update and the City Lights DLC (optional)
+
+The *City Lights* DLC (London and Vegas courses) needs the game's title update, which also brings its three
+achievements. A console applies the update each time the game loads; a recompiled game needs it before codegen,
+so it's applied to `default.xex` once. Take the update package from the console's hard drive
+(`Content\0000000000000000\58410A71\000B0000\tu00000001_00000000`) and run:
+
+```powershell
+python tools\apply_title_update.py "<path to tu00000001_00000000>"
+rexglue-sdk\out\install\win-amd64\bin\rexglue.exe init achievements assets\default.xex assets\metadata
+cmake --build --preset win-amd64-release
+```
+
+The first command patches `assets\default.xex` (the original stays as `assets\default.base.xex`) and puts the
+update's other files in `update\`, which the game mounts as `update:`. The second picks up the new achievements.
+The build notices the new version by itself: it switches to `dcc_tu_manifest.toml` and generates the code in
+`generated\tu\`, so this build takes as long as the first one. `python tools\apply_title_update.py --revert` puts
+the original game back (run the achievements command again after it).
+
+For the DLC, copy its package (`Content\0000000000000000\58410A71\00000002\<long name>`) into a `dlc\` folder
+next to `assets\`. The first time the game starts with it, it's installed into
+`user\0000000000000000\58410A71\00000002\` next to `dcc.exe`; after that the copy in `dlc\` isn't needed. The
+package doesn't record the purchase (a console keeps that in its licenses), so nacho-recomp tells the game the DLC
+was bought: use the City Lights you own.
+
+With the update, the game keeps its progress in a save file: the first time, it says no save was found and asks
+for a storage device. Press A.
+
+### 7. Play
 
 ```powershell
 out\build\win-amd64\Release\dcc.exe --title.game_root=assets
@@ -131,23 +203,33 @@ out\build\win-amd64\Release\dcc.exe --title.game_root=assets
 Useful options: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolution_scale_y=2`,
 `--log.level=debug`.
 
+Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `dcc.exe`.
+
 ## Project layout
 
 ```
 nacho-recomp/
 ├── src/
 │   ├── main.cpp            app entry point
+│   ├── autosave.cpp        saves the progress when you leave the results of a race
 │   ├── dcc_hooks.cpp       game hooks (REX_HOOK / REX_DETOUR)
-│   └── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
+│   ├── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
+│   │   └── ui/             avatar editor overlay and CPU avatar renderer
+│   ├── profile/            profile store and the "Who's playing?" screen
+│   ├── ui/                 fonts, textures and drawing shared by both screens
+│   └── xam/                system screens the game opens (achievements)
+├── patches/rexglue-sdk/    SDK patches (profiles, save names)
 ├── thirdparty/mspack/      libmspack (LZX decoder)
 ├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py
 ├── re/                     RTTI class map, import list, Ghidra script
 ├── docs/                   reverse engineering notes (pt-BR)
-├── dcc_manifest.toml       codegen settings (includes one manual jump table)
+├── dcc_manifest.toml       codegen settings for the original game (one manual jump table)
+├── dcc_tu_manifest.toml    codegen settings for the title update
 └── dev-shell.ps1           Windows build shell
 ```
 
-`assets/`, `avatar/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local only and ignored by git.
+`assets/`, `update/`, `dlc/`, `avatar/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
+only and ignored by git.
 
 ## Tools
 
@@ -157,8 +239,10 @@ nacho-recomp/
 | `tools/xex_info.py default.xex` | Shows XEX headers: sections, imports, XDK libraries, compression |
 | `tools/xex_unpack.py` + `tools/lzxdec.c` | Decrypts and decompresses the XEX into a memory image |
 | `tools/pak_extract.py data.pak <out> [--list]` | Extracts the game's `data.pak` (LZMA) |
-| `tools/callgraph.py generated/default callers <func>` | Finds the callers of a function in the generated C++ |
+| `tools/callgraph.py generated/default callers <func>` | Finds the callers of a function in the generated C++ (`generated/tu` with the title update) |
 | `tools/prepare_avatar.py` | Builds the `avatar/` folder from the system update and a profile |
+| `tools/import_profile.py` | Turns an Xbox 360 profile into a profile here (XUID, avatar, achievements) |
+| `tools/apply_title_update.py <TU package>` | Applies the title update to `default.xex` for recompiling (`--revert` undoes it) |
 | `re/ghidra_apply_rtti_names.py` | Names virtual functions in Ghidra from the RTTI map |
 
 ## Roadmap
@@ -166,8 +250,9 @@ nacho-recomp/
 - [x] Recompile, build and boot to the menus
 - [x] Gameplay with controller support
 - [x] Xbox 360 avatars from the player's profile
-- [ ] Profile selector (gamertag, XUID and avatar per player; import Xbox 360 profiles)
-- [ ] Avatar creator (system pack catalog, colors, height and weight)
+- [x] Profile selector (gamertag, XUID, avatar, saves and achievements per profile; import Xbox 360 profiles)
+- [x] Avatar editor (features, style, colours, body size, new avatars, outfits)
+- [x] Title update and the City Lights DLC
 - [ ] Split screen with each controller's own avatar
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
@@ -178,7 +263,7 @@ nacho-recomp/
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) and its contributors, built on the
   [Xenia](https://xenia.jp) project
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) by hedge-dev, which pioneered modern Xbox 360 recompilation
-- [Kixenia](https://github.com/davicarlos/kixenia) by davicarlos, whose avatar research and code power `src/avatar/`
+- [Kixenia](https://github.com/davicarlos/kixenia) by davicarlos, whose avatar research, editor and renderer power `src/avatar/`
 - [libmspack](https://www.cabextract.org.uk/libmspack/) by Stuart Caie
 - *Doritos Crash Course* by Wanako Games / Behaviour Interactive, published by Microsoft Game Studios
 
