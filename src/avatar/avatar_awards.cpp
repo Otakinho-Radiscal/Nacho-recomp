@@ -29,6 +29,10 @@ using rex::filesystem::IContainerImage;
 
 std::vector<Award> awards;
 std::mutex owned_mutex;
+// The active profile's avatar_awards.txt as last read, and the file it came from.
+std::vector<std::string> owned_ids;
+std::filesystem::path owned_path;
+bool owned_read = false;
 
 uint32_t LoadBe32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -98,10 +102,18 @@ std::string IdText(const uint8_t* id) {
   return text;
 }
 
-// The asset IDs in the active profile's avatar_awards.txt, one per line.
-std::vector<std::string> ReadOwned() {
-  std::vector<std::string> ids;
-  std::ifstream in(ActiveAvatarAwardsPath());
+// The asset IDs in the active profile's avatar_awards.txt, one per line. Read once per profile;
+// owned_mutex is held.
+const std::vector<std::string>& ReadOwned() {
+  const std::filesystem::path path = ActiveAvatarAwardsPath();
+  if (owned_read && path == owned_path) {
+    return owned_ids;
+  }
+  owned_read = true;
+  owned_path = path;
+  std::vector<std::string>& ids = owned_ids;
+  ids.clear();
+  std::ifstream in(path);
   for (std::string line; std::getline(in, line);) {
     line.erase(std::remove_if(line.begin(), line.end(), [](char c) { return std::isspace(uint8_t(c)); }),
                line.end());
@@ -184,6 +196,18 @@ std::vector<const Award*> Owned() {
   return owned;
 }
 
+bool IsOwned(uint32_t number) {
+  std::lock_guard lock(owned_mutex);
+  const auto& owned = ReadOwned();
+  for (const Award& award : awards) {
+    if (award.award == number &&
+        std::find(owned.begin(), owned.end(), IdText(award.id.data())) != owned.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void Grant(uint32_t number) {
   const auto award = std::find_if(awards.begin(), awards.end(),
                                   [&](const Award& a) { return a.award == number; });
@@ -194,7 +218,7 @@ void Grant(uint32_t number) {
   }
   std::lock_guard lock(owned_mutex);
   const std::string text = IdText(award->id.data());
-  auto owned = ReadOwned();
+  const auto& owned = ReadOwned();
   if (std::find(owned.begin(), owned.end(), text) != owned.end()) {
     return;
   }
@@ -207,6 +231,7 @@ void Grant(uint32_t number) {
     REXLOG_ERROR("Avatar awards: could not write {}", rex::string::PathToUTF8(path));
     return;
   }
+  owned_ids.push_back(text);
   const Profile* profile = ActiveProfile();
   REXLOG_INFO("Avatar awards: '{}' awarded to {}", award->name,
               profile ? profile->gamertag : std::string("the default profile"));
@@ -215,6 +240,51 @@ void Grant(uint32_t number) {
 }  // namespace dcc::avatar_awards
 
 #if DCC_TITLE_UPDATE
+namespace {
+
+// What the race results check (0x829D2FAC in sub_829D2880): a best time on the last Las Vegas
+// level (104) gives the helicopter, one on the last London level (109) the hat. The descriptions
+// in the game's title data are "Finish Las Vegas levels" and "Finish London levels".
+struct LevelAward {
+  u32 level;
+  u32 award;
+};
+constexpr LevelAward kLevelAwards[] = {{104, 1}, {109, 2}};
+
+// The player's best times are a std::map at +2556; sub_821B0780 is its lookup.
+bool HasBestTime(PPCContext& ctx, u8* base, u32 player, u32 level) {
+  ctx.r3.u64 = player + 2556;
+  ctx.r4.u64 = level;
+  sub_821B0780(ctx, base);
+  return (ctx.r3.u32 & 0xFF) != 0;
+}
+
+}  // namespace
+
+// The player's update, which the profile tick runs every frame. The race results give the items
+// only at the end of a race, under conditions that weren't all read, and not for a level finished
+// before the title update or before this port kept the items. The same check on player 1's
+// progress, about once a second, gives them whenever the best time is there.
+REX_HOOK_RAW(sub_8297C668) {
+  const u32 player = ctx.r3.u32;
+  __imp__sub_8297C668(ctx, base);
+  const u32 players = REX_LOAD_U32(0x82C047A0);
+  if (!players || REX_LOAD_U32(players) != player) {
+    return;
+  }
+  static u32 ticks = 0;
+  if (++ticks % 60 != 0) {
+    return;
+  }
+  const u64 result = ctx.r3.u64;
+  for (const LevelAward& item : kLevelAwards) {
+    if (!dcc::avatar_awards::IsOwned(item.award) && HasBestTime(ctx, base, player, item.level)) {
+      dcc::avatar_awards::Grant(item.award);
+    }
+  }
+  ctx.r3.u64 = result;
+}
+
 // XUserAwardAvatarAssets (the title's copy, which sends XGI message 0xB0071): count, then
 // XUSER_AVATARASSET entries {user index, award number}, then the overlapped. ReXGlue answers the
 // message without doing anything, so the award is kept here first. The profiles are player 1's.

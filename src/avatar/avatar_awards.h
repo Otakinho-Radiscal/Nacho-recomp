@@ -43,7 +43,10 @@ std::optional<std::span<const uint8_t>> FindAsset(const uint8_t* id);
 // The awards the active profile was given, in the order they came.
 std::vector<const Award*> Owned();
 
-// Called for XUserAwardAvatarAssets: gives the award numbered |award| to the active profile.
+// Whether the active profile has the award numbered |award|.
+bool IsOwned(uint32_t award);
+
+// Gives the award numbered |award| (XUserAwardAvatarAssets' number) to the active profile.
 void Grant(uint32_t award);
 
 }  // namespace dcc::avatar_awards
