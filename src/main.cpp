@@ -15,6 +15,7 @@
 #include <rex/xam/achievement_manager.h>
 #include <rex/xam/content_manager.h>
 
+#include "avatar/avatar_awards.h"
 #include "avatar/ui/avatar_editor.h"
 #include "dcc_init.h"
 #include "profile/profile_picker.h"
@@ -161,6 +162,12 @@ class DccApp : public rex::app::TitleApp {
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     InstallDlc(title);
+    // The avatar items the title update awards come in its AvatarAwards package.
+    if (DCC_TITLE_UPDATE) {
+      const std::filesystem::path update = title.GetTitlePaths().update_root.Get();
+      dcc::avatar_awards::Load(update.empty() ? update : update / "AvatarAwards",
+                               title.GetTitleID());
+    }
     if (const dcc::Profile* profile = dcc::ActiveProfile()) {
       // The first profile to play takes what the game kept before there were
       // profiles (the default "User": progress, achievements, saves).

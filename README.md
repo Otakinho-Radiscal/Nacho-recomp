@@ -49,7 +49,8 @@ The repository holds no game files. You bring your own copy of the game.
 - **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
   *Achievements* button opens the achievements screen (also on F7)
 - **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
-  installs from a folder
+  installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) show up in the avatar
+  editor
 - **Progress saved between races**: an improved best time is written when you leave the results (next
   level, replay or a level from the list), so closing the game no longer loses the races since the last
   visit to the main menu
@@ -193,6 +194,10 @@ was bought: use the City Lights you own.
 
 With the update, the game keeps its progress in a save file: the first time, it says no save was found and asks
 for a storage device. Press A.
+
+The update also awards two avatar items, a Union Jack hat and a helicopter, which come in `update\AvatarAwards`.
+When the game awards one, it's kept for the profile (`avatar_awards.txt` in its folder) and listed first under
+*Headwear* or *Props* in the avatar editor.
 
 ### 7. Play
 

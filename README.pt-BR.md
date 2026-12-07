@@ -50,7 +50,8 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
 - **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre a tela de conquistas (também no F7)
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
-  partir de uma pasta
+  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
+  editor de avatar
 - **Progresso salvo entre as corridas**: um tempo melhor é gravado quando você sai do resultado (próxima
   fase, jogar de novo ou uma fase da lista), então fechar o jogo não perde mais as corridas desde a última
   volta ao menu principal
@@ -194,6 +195,10 @@ jogo que a DLC foi comprada: use a City Lights que é sua.
 
 Com o update, o jogo guarda o progresso num arquivo de save: na primeira vez ele diz que não achou save e pede um
 dispositivo de armazenamento. Aperte A.
+
+O update também dá dois itens de avatar como prêmio, um chapéu da Union Jack e um helicóptero, que vêm em
+`update\AvatarAwards`. Quando o jogo dá um deles, ele fica guardado no perfil (`avatar_awards.txt` na pasta dele)
+e aparece primeiro em *Headwear* ou *Props* no editor de avatar.
 
 ### 7. Jogue
 

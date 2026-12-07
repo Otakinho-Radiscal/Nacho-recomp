@@ -248,3 +248,27 @@ o progresso já foi junto e não há mais nada a fazer.
   para terminar uma fase no container para testar.
 - No primeiro teste no Windows, uma gravação do próprio jogo começou no mesmo frame do A na tela de resultado
   (o `63E83FFF` e o `dcc_game_progress` foram gravados nesse instante).
+
+## Prêmios de avatar do update (2026-12-07)
+
+- `update/AvatarAwards` é um pacote PIRS (tipo 0x00000002) com dois pacotes LIVE de item de avatar (tipo 0x9000),
+  cada um com `asset_V2.bin` (um STRB) e `icon.png`. O header de cada um traz o asset ID e o nome:
+  - `000010000001E193C0E14BAA58410A71` "DACC Helicopter": prop (máscara 0x1000), prêmio 1.
+  - `00000040000221C3C168AD7F58410A71` "DACC Union Jack Hat": chapéu (0x40), prêmio 2.
+  - Formato do ID: máscara, número do prêmio (bytes 4–5), fonte 1 no nibble baixo do byte 6 (item de título),
+    corpos no nibble baixo do byte 7 (3 = os dois), title ID nos últimos 4 bytes.
+- O jogo dá o prêmio com a cópia estática de `XUserAwardAvatarAssets` em `sub_82263E10(count, assets,
+  overlapped)`: `XMsgStartIORequest(0xFB, 0xB0071, {count, assets}, 8)`, com entradas `XUSER_AVATARASSET
+  {índice do usuário, número do prêmio}` (montadas em `+14308` do jogador). O ReXGlue responde à mensagem
+  0xB0071 sem fazer nada (stub).
+- Quem chama:
+  - `sub_829D2880` (resultado da corrida): fase 104 com tempo no mapa `+2556` → prêmio 1; fase 109 → prêmio 2.
+  - Nativos `AwardHelicopter` (slot 0x2E8, `sub_829DA208` → `sub_829D6D20`) e `AwardLondonHat` (0x2EC,
+    `sub_829DA1B0` → `sub_829D6C30`), que dão o prêmio a cada jogador logado com `+14276 == 1`.
+- O port: `src/avatar/avatar_awards.cpp` lê os pacotes no início (abre o PIRS com `IFileSystemFactory`, extrai
+  para uma pasta temporária e abre cada item), guarda os prêmios por perfil em `avatar_awards.txt`
+  (hook em `sub_82263E10`, só para o usuário 0), e `FindInstalledAsset` devolve o STRB do item pelo asset ID.
+  O editor lista os prêmios do perfil primeiro em *Headwear* e *Props*; as cores vêm do bloco 7 do STRB
+  (`PartColorChoicesOf`).
+- Teste no container: os dois prêmios dados pelo `sub_82263E10` do jogo ficaram no perfil, apareceram no editor
+  com miniatura, o chapéu e o helicóptero renderizaram no avatar, e na fase o avatar do jogo usou o chapéu.

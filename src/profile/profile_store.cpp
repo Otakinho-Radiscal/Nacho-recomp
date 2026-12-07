@@ -244,6 +244,13 @@ std::filesystem::path ActiveOutfitDir() {
   return AvatarDir() / "outfits";
 }
 
+std::filesystem::path ActiveAvatarAwardsPath() {
+  if (const Profile* profile = ActiveProfile()) {
+    return profile->dir / "avatar_awards.txt";
+  }
+  return AvatarDir() / "avatar_awards.txt";
+}
+
 void ClaimDefaultProfileData(const Profile& profile, const std::filesystem::path& user_root) {
   constexpr const char* kTitleId = "58410A71";
   constexpr const char* kDefaultXuid = "B13EBABEBABEBABE";
