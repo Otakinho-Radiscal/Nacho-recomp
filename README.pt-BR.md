@@ -50,10 +50,11 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
 - **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre a tela de conquistas (também no F7)
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
-  partir de uma pasta
-- **Progresso salvo entre as corridas**: um tempo melhor é gravado quando você sai do resultado (próxima
-  fase, jogar de novo ou uma fase da lista), então fechar o jogo não perde mais as corridas desde a última
-  volta ao menu principal
+  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
+  editor de avatar
+- **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
+  quando acaba a comemoração, ou antes se você sair do resultado, então fechar o jogo não perde mais as corridas
+  desde a última volta ao menu principal
 - **Controles**: Xbox e PS4 via SDL3
 - Renderização em **Direct3D 12 e Vulkan**, com escala de resolução
 - **Kit de engenharia reversa**: extratores de STFS, XEX e `data.pak`, mapa RTTI com 632 classes da engine e
@@ -195,6 +196,10 @@ jogo que a DLC foi comprada: use a City Lights que é sua.
 Com o update, o jogo guarda o progresso num arquivo de save: na primeira vez ele diz que não achou save e pede um
 dispositivo de armazenamento. Aperte A.
 
+O update também dá dois itens de avatar como prêmio, um chapéu da Union Jack e um helicóptero, que vêm em
+`update\AvatarAwards`. Quando o jogo dá um deles, ele fica guardado no perfil (`avatar_awards.txt` na pasta dele)
+e aparece primeiro em *Headwear* ou *Props* no editor de avatar.
+
 ### 7. Jogue
 
 ```powershell
@@ -212,7 +217,7 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 nacho-recomp/
 ├── src/
 │   ├── main.cpp            ponto de entrada do app
-│   ├── autosave.cpp        salva o progresso quando você sai do resultado de uma corrida
+│   ├── autosave.cpp        salva o progresso depois que uma corrida melhora um tempo
 │   ├── dcc_hooks.cpp       hooks do jogo (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             exports XamAvatar* e LDI* (adaptado do Kixenia)
 │   │   └── ui/             editor de avatar (overlay) e renderizador de avatar na CPU
@@ -255,6 +260,9 @@ pelo git.
 - [x] Editor de avatar (características, estilo, cores, tamanho do corpo, avatares novos, visuais)
 - [x] Title update e a DLC City Lights
 - [ ] Tela dividida com o avatar de cada controle
+- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
+- [ ] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
+  conquista no mesmo estilo
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português

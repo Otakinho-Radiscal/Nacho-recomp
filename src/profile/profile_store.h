@@ -65,6 +65,9 @@ std::filesystem::path ActiveManifestPath();
 // Where the avatar editor keeps the outfits of player 1.
 std::filesystem::path ActiveOutfitDir();
 
+// The avatar items the game awarded to player 1 (see avatar/avatar_awards.h).
+std::filesystem::path ActiveAvatarAwardsPath();
+
 // Gives |profile| what the game kept for ReXGlue's default "User" profile
 // before there were profiles here: its progress (the game's profile
 // settings), achievements and saves, under |user_root| (app.user_root). Only

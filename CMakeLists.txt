@@ -84,6 +84,7 @@ set(DCC_HOST_SOURCES
     # Avatares (XamAvatar* + LDI*), adaptado do Kixenia
     src/avatar/xam_avatar_exports.cpp
     src/avatar/xam_avatar_assets.cpp
+    src/avatar/avatar_awards.cpp
     src/avatar/lzx_frame.cpp
     # Avatar editor overlay (F6), adapted from Kixenia's
     src/avatar/ui/avatar_render.cpp

@@ -49,10 +49,11 @@ The repository holds no game files. You bring your own copy of the game.
 - **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
   *Achievements* button opens the achievements screen (also on F7)
 - **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
-  installs from a folder
-- **Progress saved between races**: an improved best time is written when you leave the results (next
-  level, replay or a level from the list), so closing the game no longer loses the races since the last
-  visit to the main menu
+  installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) show up in the avatar
+  editor
+- **Progress saved between races**: an improved best time is written a few seconds after the finish line, once
+  the celebration is over, or sooner if you leave the results first, so closing the game no longer loses the
+  races since the last visit to the main menu
 - **Controllers**: Xbox and PS4 pads through SDL3
 - **Direct3D 12 and Vulkan** renderers, with resolution scaling
 - **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
@@ -194,6 +195,10 @@ was bought: use the City Lights you own.
 With the update, the game keeps its progress in a save file: the first time, it says no save was found and asks
 for a storage device. Press A.
 
+The update also awards two avatar items, a Union Jack hat and a helicopter, which come in `update\AvatarAwards`.
+When the game awards one, it's kept for the profile (`avatar_awards.txt` in its folder) and listed first under
+*Headwear* or *Props* in the avatar editor.
+
 ### 7. Play
 
 ```powershell
@@ -211,7 +216,7 @@ Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `d
 nacho-recomp/
 ├── src/
 │   ├── main.cpp            app entry point
-│   ├── autosave.cpp        saves the progress when you leave the results of a race
+│   ├── autosave.cpp        saves the progress after a race improves it
 │   ├── dcc_hooks.cpp       game hooks (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
 │   │   └── ui/             avatar editor overlay and CPU avatar renderer
@@ -254,6 +259,9 @@ only and ignored by git.
 - [x] Avatar editor (features, style, colours, body size, new avatars, outfits)
 - [x] Title update and the City Lights DLC
 - [ ] Split screen with each controller's own avatar
+- [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
+- [ ] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
+  screen and pop-ups to match
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation

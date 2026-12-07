@@ -60,6 +60,8 @@ std::vector<CatalogEntry> AssetCatalog(uint32_t language);
 // The color trios the stock part at |index| offers for its three tints
 // (from its asset, in the AvatarAssetPack), ARGB; empty when it has none.
 std::vector<std::array<uint32_t, 3>> PartColorChoices(uint16_t index);
+// The same for any part by its ID: a stock part, or an item a title awarded.
+std::vector<std::array<uint32_t, 3>> PartColorChoicesOf(const uint8_t* id);
 
 // The 16-byte ID of a stock part: {mask, index, body type} and the stock GUID.
 void MakeStockId(uint8_t* id, uint32_t mask, uint16_t index,

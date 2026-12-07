@@ -40,6 +40,7 @@
 #include <rex/ppc/hook.h>
 #include <rex/ui/ui_system.h>
 
+#include "../avatar_awards.h"
 #include "../avatar_profile.h"
 #include "../../profile/profile_store.h"
 #include "../../ui/ui_common.h"
@@ -387,11 +388,14 @@ enum class EntryType {
   kOutfit,      // a saved outfit (candidate: its manifest)
 };
 
+// The index an awarded item has in place of a stock part's.
+constexpr uint16_t kAwardIndex = 0xFFFF;
+
 struct Entry {
   EntryType type = EntryType::kOpen;
   std::string label;
   std::function<void()> open;  // kOpen
-  uint16_t index = 0;          // kItem
+  uint16_t index = 0;          // kItem: the stock part's, or kAwardIndex
   uint32_t mask = 0;
   std::array<uint8_t, 16> id = {};
   uint32_t colour = 0;  // kColour
@@ -765,6 +769,7 @@ class AvatarEditor final : public rex::ui::DialogBase {
       manifest_.assign(editing::kManifestSize, 0);
     }
     catalog_ = avatar::AssetCatalog(language >= 1 && language < 13 ? language : 1);
+    awards_ = dcc::avatar_awards::Owned();
     PrepareManifest(manifest_.data());
     original_ = manifest_;
     preview_ = manifest_;
@@ -879,9 +884,22 @@ class AvatarEditor final : public rex::ui::DialogBase {
   bool HasItems(Kind kind) const {
     const uint32_t body = BodyType();
     const Kind listed = kind == Kind::kEyeShadow ? Kind::kEyes : kind;
-    return std::any_of(catalog_.begin(), catalog_.end(), [&](const avatar::CatalogEntry& entry) {
-      return ForBody(entry, body) && editing::KindOf(entry.mask) == listed;
-    });
+    return std::any_of(catalog_.begin(), catalog_.end(),
+                       [&](const avatar::CatalogEntry& entry) {
+                         return ForBody(entry, body) && editing::KindOf(entry.mask) == listed;
+                       }) ||
+           !AwardsFor(kind).empty();
+  }
+
+  // The items the game awarded to the profile that are of |kind| and fit the avatar's body.
+  std::vector<const dcc::avatar_awards::Award*> AwardsFor(Kind kind) const {
+    std::vector<const dcc::avatar_awards::Award*> awards;
+    for (const auto* award : awards_) {
+      if (editing::KindOf(award->mask) == kind && (award->id[7] & BodyType())) {
+        awards.push_back(award);
+      }
+    }
+    return awards;
   }
 
   void Push(Screen screen) {
@@ -1030,6 +1048,16 @@ class AvatarEditor final : public rex::ui::DialogBase {
       none.type = EntryType::kNone;
       none.label = T("None");
       screen.entries.push_back(none);
+    }
+    // The game's awards come first.
+    for (const auto* award : AwardsFor(kind)) {
+      Entry e;
+      e.type = EntryType::kItem;
+      e.index = kAwardIndex;
+      e.mask = award->mask;
+      e.id = award->id;
+      e.label = award->name;
+      screen.entries.push_back(std::move(e));
     }
     const uint32_t body = BodyType();
     for (const auto& item : catalog_) {
@@ -1469,7 +1497,7 @@ class AvatarEditor final : public rex::ui::DialogBase {
         } else {
           // The colours worn before when the part offers them too, else its
           // first set.
-          const auto sets = avatar::PartColorChoices(e.index);
+          const auto sets = avatar::PartColorChoicesOf(e.id.data());
           std::array<uint32_t, 3> colors = {0xFF000000, 0xFF000000, 0xFF000000};
           if (!sets.empty()) {
             colors = sets.front();
@@ -1698,7 +1726,7 @@ class AvatarEditor final : public rex::ui::DialogBase {
     UpdatePreview();
     // A part that comes in several colours: choose one.
     if (e.type == EntryType::kItem && editing::IsWearable(screen.kind)) {
-      const auto sets = avatar::PartColorChoices(e.index);
+      const auto sets = avatar::PartColorChoicesOf(e.id.data());
       if (sets.size() > 1) {
         PushVariants(e, sets);
       }
@@ -2531,6 +2559,8 @@ class AvatarEditor final : public rex::ui::DialogBase {
   Manifest manifest_, original_, preview_;
   std::vector<Manifest> undo_;
   std::vector<avatar::CatalogEntry> catalog_;
+  // The items the game awarded to the profile.
+  std::vector<const dcc::avatar_awards::Award*> awards_;
   std::vector<Screen> stack_;
   std::vector<Outfit> saved_outfits_;
   std::optional<Modal> modal_;

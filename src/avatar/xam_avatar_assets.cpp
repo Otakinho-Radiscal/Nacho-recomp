@@ -27,6 +27,7 @@
 #include <span>
 #include <vector>
 
+#include "avatar_awards.h"
 #include "lzx_frame.h"
 #include "texture_address.h"
 #include "util/avatar_asset_binary.h"
@@ -435,11 +436,13 @@ bool LoadAssetPack() {
 // describes the package as 0x9000 with the title id in the asset id's last four
 // bytes and no xuid). The package is found by the asset id its header names,
 // not by its file name. What the xam does first (a per profile cache of
-// assets, and which asset ids it applies to) was not read, so this is the
-// installed packages only, and an asset that isn't installed is not found, as
-// before.
+// assets, and which asset ids it applies to) was not read. The only items
+// installed here are the ones the game awards, read from the title update's
+// AvatarAwards package (see avatar_awards.h).
 std::optional<std::span<const uint8_t>> FindInstalledAsset(const uint8_t* id) {
-  // Itens de avatar instalados (conteúdo 0x9000) ainda não são lidos no port.
+  if (auto award = dcc::avatar_awards::FindAsset(id)) {
+    return award;
+  }
   XELOGW("Avatar: asset do título {:08X} (fonte {}) não está instalado",
          load_be32(id + 12), id[6] & 0xF);
   return std::nullopt;
@@ -1546,20 +1549,12 @@ uint32_t RandomHairColor(uint32_t skin) {
   }
 }
 
-// The color trios a stock wearable's asset offers (STRB block 7: a count,
-// then trios of colors each in 8 bytes); none when it carries no palette.
-std::vector<std::array<uint32_t, 3>> PackPartColors(uint32_t index) {
+// The color trios a wearable's STRB file offers (block 7: a count, then trios
+// of colors each in 8 bytes); none when it carries no palette.
+std::vector<std::array<uint32_t, 3>> StrbPartColors(std::span<const uint8_t> file) {
   std::vector<std::array<uint32_t, 3>> trios;
-  if (index >= asset_pack.entry_count) {
-    return trios;
-  }
-  const uint8_t* entry = PackEntry(index);
-  uint32_t start = PackDataStart(entry), size = PackDataSize(entry);
   std::vector<StrbBlockView> blocks;
-  if (!size || start > asset_pack.toc.size() ||
-      size > asset_pack.toc.size() - start ||
-      !ParseStrb(std::span<const uint8_t>(&asset_pack.toc[start], size),
-                 &blocks)) {
+  if (!ParseStrb(file, &blocks)) {
     return trios;
   }
   for (const auto& block : blocks) {
@@ -1581,6 +1576,20 @@ std::vector<std::array<uint32_t, 3>> PackPartColors(uint32_t index) {
     break;
   }
   return trios;
+}
+
+// The color trios a stock wearable's asset offers.
+std::vector<std::array<uint32_t, 3>> PackPartColors(uint32_t index) {
+  if (index >= asset_pack.entry_count) {
+    return {};
+  }
+  const uint8_t* entry = PackEntry(index);
+  uint32_t start = PackDataStart(entry), size = PackDataSize(entry);
+  if (!size || start > asset_pack.toc.size() ||
+      size > asset_pack.toc.size() - start) {
+    return {};
+  }
+  return StrbPartColors(std::span<const uint8_t>(&asset_pack.toc[start], size));
 }
 
 // The colors of a stock wearable: a trio from the palette its asset carries,
@@ -2402,6 +2411,16 @@ std::vector<std::array<uint32_t, 3>> PartColorChoices(uint16_t index) {
     return {};
   }
   return PackPartColors(index);
+}
+
+std::vector<std::array<uint32_t, 3>> PartColorChoicesOf(const uint8_t* id) {
+  if ((id[6] & 0xF) == 0) {
+    return PartColorChoices(xe::load_and_swap<uint16_t>(id + 4));
+  }
+  if (auto asset = FindInstalledAsset(id)) {
+    return StrbPartColors(*asset);
+  }
+  return {};
 }
 
 void MakeStockId(uint8_t* id, uint32_t mask, uint16_t index,
