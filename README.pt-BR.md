@@ -255,7 +255,7 @@ pelo git.
 - [x] Editor de avatar (características, estilo, cores, tamanho do corpo, avatares novos, visuais)
 - [x] Title update e a DLC City Lights
 - [ ] Tela dividida com o avatar de cada controle
-- [ ] Modo online, já que os servidores da Xbox LIVE não existem mais
+- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português

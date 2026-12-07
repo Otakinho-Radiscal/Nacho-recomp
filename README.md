@@ -254,7 +254,7 @@ only and ignored by git.
 - [x] Avatar editor (features, style, colours, body size, new avatars, outfits)
 - [x] Title update and the City Lights DLC
 - [ ] Split screen with each controller's own avatar
-- [ ] Online play, now that the Xbox LIVE servers are gone
+- [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation
