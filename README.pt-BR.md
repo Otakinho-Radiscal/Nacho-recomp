@@ -256,6 +256,8 @@ pelo git.
 - [x] Title update e a DLC City Lights
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
+- [ ] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
+  conquista no mesmo estilo
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português

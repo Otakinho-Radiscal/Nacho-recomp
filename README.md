@@ -255,6 +255,8 @@ only and ignored by git.
 - [x] Title update and the City Lights DLC
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
+- [ ] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
+  screen and pop-ups to match
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation
