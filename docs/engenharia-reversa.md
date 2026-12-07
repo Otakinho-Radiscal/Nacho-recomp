@@ -212,11 +212,14 @@ O jogo só grava o progresso no menu principal: o script do menu chama o nativo 
 grava cada jogador logado com a flag "progresso mudou" ligada. Quem jogava fase atrás de fase sem voltar ao menu
 e fechava o jogo perdia tudo desde a última volta ao menu.
 
-`src/autosave.cpp` faz essa mesma gravação quando o jogador sai do resultado, para não gravar durante a
-comemoração do avatar: antes dos nativos `SetLvlConfNextLevel` (próxima fase), `SetLvlConfReplay` (jogar de
-novo) e `SetLvlConfTrack` (fase escolhida na lista), grava quem tem a flag ligada. Se o perfil já tem uma
-gravação em andamento, espera ela terminar no tick do perfil e tenta de novo; se essa gravação desligou a flag,
-o progresso já foi junto e não há mais nada a fazer.
+`src/autosave.cpp` faz essa mesma gravação 5 segundos depois de a função de resultado ligar a flag (depois da
+comemoração do avatar, com o resultado na tela), ou antes, quando o jogador sai do resultado: antes dos nativos
+`SetLvlConfNextLevel` (próxima fase), `SetLvlConfReplay` (jogar de novo) e `SetLvlConfTrack` (fase escolhida na
+lista). Se o perfil já tem uma gravação em andamento, espera ela terminar no tick do perfil e tenta de novo; se
+essa gravação desligou a flag, o progresso já foi junto e não há mais nada a fazer.
+
+Só gravar ao sair do resultado não bastava: quem fecha o jogo na tela de resultado (o teste de 2026-12-07)
+perdia a corrida.
 
 | | Update (0.0.2.2) | Original (0.0.0.2) |
 |---|---|---|
@@ -263,12 +266,20 @@ o progresso já foi junto e não há mais nada a fazer.
   0xB0071 sem fazer nada (stub).
 - Quem chama:
   - `sub_829D2880` (resultado da corrida): fase 104 com tempo no mapa `+2556` → prêmio 1; fase 109 → prêmio 2.
+    Pelas descrições do SPA ("Finish Las Vegas levels" / "Finish London levels") e pela ordem dos temas, 100–104
+    são Las Vegas 1–5 e 105–109 Londres 1–5. Esse trecho só roda sob condições que não foram todas lidas.
+  - `sub_8297A798(jogador, prêmio)`: pula se `[0x82C41160]+4 == 0` com o byte `+0` ligado, ou se `+14276 != 1`
+    (`0` enquanto um prêmio está em andamento; o update da GUIXA, `sub_829E0568`, volta para `1`).
   - Nativos `AwardHelicopter` (slot 0x2E8, `sub_829DA208` → `sub_829D6D20`) e `AwardLondonHat` (0x2EC,
     `sub_829DA1B0` → `sub_829D6C30`), que dão o prêmio a cada jogador logado com `+14276 == 1`.
 - O port: `src/avatar/avatar_awards.cpp` lê os pacotes no início (abre o PIRS com `IFileSystemFactory`, extrai
   para uma pasta temporária e abre cada item), guarda os prêmios por perfil em `avatar_awards.txt`
   (hook em `sub_82263E10`, só para o usuário 0), e `FindInstalledAsset` devolve o STRB do item pelo asset ID.
+  Como no primeiro teste no Windows o prêmio não veio ao jogar Londres 5, o port também faz a mesma verificação
+  do jogo sobre o progresso do jogador 1 (hook em `sub_8297C668`, mais ou menos uma vez por segundo): tempo em
+  104 dá o helicóptero, tempo em 109 dá o chapéu, mesmo para fases terminadas antes.
   O editor lista os prêmios do perfil primeiro em *Headwear* e *Props*; as cores vêm do bloco 7 do STRB
   (`PartColorChoicesOf`).
 - Teste no container: os dois prêmios dados pelo `sub_82263E10` do jogo ficaram no perfil, apareceram no editor
-  com miniatura, o chapéu e o helicóptero renderizaram no avatar, e na fase o avatar do jogo usou o chapéu.
+  com miniatura, o chapéu e o helicóptero renderizaram no avatar, e na fase o avatar do jogo usou o chapéu. Um
+  tempo gravado em 109 com `sub_8297BA18` deu o chapéu em alguns segundos.

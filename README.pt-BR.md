@@ -52,9 +52,9 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
   partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
   editor de avatar
-- **Progresso salvo entre as corridas**: um tempo melhor é gravado quando você sai do resultado (próxima
-  fase, jogar de novo ou uma fase da lista), então fechar o jogo não perde mais as corridas desde a última
-  volta ao menu principal
+- **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
+  quando acaba a comemoração, ou antes se você sair do resultado, então fechar o jogo não perde mais as corridas
+  desde a última volta ao menu principal
 - **Controles**: Xbox e PS4 via SDL3
 - Renderização em **Direct3D 12 e Vulkan**, com escala de resolução
 - **Kit de engenharia reversa**: extratores de STFS, XEX e `data.pak`, mapa RTTI com 632 classes da engine e
@@ -217,7 +217,7 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 nacho-recomp/
 ├── src/
 │   ├── main.cpp            ponto de entrada do app
-│   ├── autosave.cpp        salva o progresso quando você sai do resultado de uma corrida
+│   ├── autosave.cpp        salva o progresso depois que uma corrida melhora um tempo
 │   ├── dcc_hooks.cpp       hooks do jogo (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             exports XamAvatar* e LDI* (adaptado do Kixenia)
 │   │   └── ui/             editor de avatar (overlay) e renderizador de avatar na CPU
