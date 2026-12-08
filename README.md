@@ -46,8 +46,10 @@ The repository holds no game files. You bring your own copy of the game.
   a 3D preview, and the game swaps it in on the spot
 - **Profiles**: a "Who's playing?" screen when the game starts; each profile has its own gamertag, XUID, avatar,
   saves and achievements, and Xbox 360 profiles can be imported
+- **Gamer pictures**: each profile shows its avatar or a gamer picture, picked in the guide from the pictures every
+  Xbox 360 came with (taken from your system update) and the two the game awards, which pop up when you earn them
 - **The guide**: the controller's **Guide** button (or **F1**) opens a port menu in the style of the Xbox 360
-  guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the avatar editor,
+  guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the gamer picture, the avatar editor,
   video and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
   `tools/prepare_sounds.py` the guide plays the console's own sounds
 - **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
@@ -165,7 +167,8 @@ python tools\import_profile.py "<profile E000...>" --gamertag "<your gamertag>"
 ```
 
 The gamertag can't be read from the package (it's in the profile's encrypted Account file), so pass it with
-`--gamertag`. To skip the "Who's playing?" screen, set the environment variable `DCC_PROFILE` to a gamertag.
+`--gamertag`. The import brings the profile's gamer picture too; `--picture-only` gives it to a profile imported
+before. To skip the "Who's playing?" screen, set the environment variable `DCC_PROFILE` to a gamertag.
 
 To change the avatar, press **F6** (or **Back + Y**) while playing. The editor follows the Xbox 360 one (*My
 features*, *My style*, *Choose a new avatar*) and works with the controller, the keyboard (arrows, Enter, Esc,
@@ -184,6 +187,17 @@ The sounds are XMA, so the script needs PyAV (`pip install av`) or `ffmpeg` on t
 silent. On Windows, the Xbox Game Bar takes the Guide button by default: turn off *Open Xbox Game Bar using this
 button on a controller* in Settings → Gaming → Xbox Game Bar, or use F1. In the guide, LB and RB (or Page Up and
 Page Down) flip the blades, A selects, B goes back and Y quits the game (after asking). The settings changed there are kept in `dcc.toml`.
+
+*Gamer picture*, in the guide, picks what the profile shows above the guide and on the "Who's playing?" screen:
+its avatar, one of the 13 pictures every Xbox 360 came with, or one of the two the game awards (locked until you
+earn them). The console's pictures come from the same system update:
+
+```powershell
+python tools\prepare_gamerpics.py --package "<update>\$SystemUpdate\su20076000_00000000"
+```
+
+They go in `gamerpics/`. The choice is kept in the profile's folder (`gamerpic.txt` and `gamerpic.png`), and the
+pictures the game gave in `gamerpics.txt`.
 
 ### 6. Title update and the City Lights DLC (optional)
 
@@ -239,13 +253,13 @@ nacho-recomp/
 │   ├── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
 │   │   └── ui/             avatar editor overlay and CPU avatar renderer
 │   ├── guide/              the guide (Guide button / F1), its pop-ups and sounds
-│   ├── profile/            profile store and the "Who's playing?" screen
+│   ├── profile/            profile store, gamer pictures and the "Who's playing?" screen
 │   ├── ui/                 fonts, textures, drawing and the controller, shared by the screens
 │   └── xam/                system screens the game opens (achievements)
 ├── patches/rexglue-sdk/    SDK patches (profiles, save names)
 ├── thirdparty/mspack/      libmspack (LZX decoder)
 ├── thirdparty/stb/         stb_image (PNG decoder, for achievement and award pictures)
-├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py, build_sdk.ps1
+├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py, prepare_gamerpics.py, build_sdk.ps1
 ├── re/                     RTTI class map, import list, Ghidra script
 ├── docs/                   reverse engineering notes (pt-BR)
 ├── dcc_manifest.toml       codegen settings for the original game (one manual jump table)
@@ -254,7 +268,7 @@ nacho-recomp/
 └── .github/workflows/      sdk.yml: builds the patched SDK on GitHub and packs it as a zip
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
 only and ignored by git.
 
 ## Tools
@@ -268,6 +282,7 @@ only and ignored by git.
 | `tools/callgraph.py generated/default callers <func>` | Finds the callers of a function in the generated C++ (`generated/tu` with the title update) |
 | `tools/prepare_avatar.py` | Builds the `avatar/` folder from the system update and a profile |
 | `tools/prepare_sounds.py` | Takes the guide's sounds out of the system update into `sounds/` |
+| `tools/prepare_gamerpics.py` | Takes the console's gamer pictures out of the system update into `gamerpics/` |
 | `tools/import_profile.py` | Turns an Xbox 360 profile into a profile here (XUID, avatar, achievements) |
 | `tools/apply_title_update.py <TU package>` | Applies the title update to `default.xex` for recompiling (`--revert` undoes it) |
 | `tools/build_sdk.ps1 [-Full] [-Prune]` | Downloads, patches and builds the ReXGlue SDK (lean by default) |
@@ -284,7 +299,7 @@ only and ignored by git.
 - [x] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
   screen and pop-ups to match
 - [x] Avatar award pop-ups in the guide's style
-- [ ] Gamer pictures on the "Who's playing?" screen
+- [x] Gamer pictures: the console's and the game's, picked in the guide and shown on "Who's playing?"
 - [ ] A launcher that prepares the game files, builds the port and starts it, with a lean build for weaker PCs
 - [ ] Local leaderboards with the best times
 - [ ] Split screen with each controller's own avatar
@@ -316,8 +331,8 @@ nacho-recomp is released under the [GNU GPL v3](LICENSE). Third-party code keeps
 ### Legal
 
 This repository contains **no** game or Xbox 360 system files: no `default.xex`, no `data.pak`, no recompiler
-output, no compiled executables, no avatar assets and no console sounds. You need your own copy of Doritos Crash
-Course and, for avatars and the guide's sounds, the Xbox 360 system update and your own profile.
+output, no compiled executables, no avatar assets, no console sounds and no gamer pictures. You need your own copy of Doritos Crash
+Course and, for avatars and the guide's sounds and pictures, the Xbox 360 system update and your own profile.
 
 Doritos Crash Course and Doritos are property of their respective owners (Frito-Lay, Microsoft, Wanako Games /
 Behaviour Interactive). nacho-recomp is a fan project with no affiliation with any of them.

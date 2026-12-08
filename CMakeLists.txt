@@ -80,6 +80,7 @@ set(DCC_HOST_SOURCES
     src/xam/xam_ui_exports.cpp
     src/profile/profile_store.cpp
     src/profile/profile_picker.cpp
+    src/profile/gamer_picture.cpp
     src/ui/ui_common.cpp
     src/ui/game_pad.cpp
     # The guide (Guide button or F1) and its sounds

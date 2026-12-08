@@ -3,6 +3,7 @@
 
 Usage:
   python tools/import_profile.py "<...>/E000XXXXXXXXXXXX" --gamertag NAME [--profiles profiles]
+  python tools/import_profile.py "<...>/E000XXXXXXXXXXXX" --gamertag NAME --picture-only
 
 The profile package (STFS, named after its XUID) comes from the console's hard drive:
 Content/E000XXXXXXXXXXXX/FFFE07D1/00010000/E000XXXXXXXXXXXX.
@@ -10,10 +11,16 @@ Content/E000XXXXXXXXXXXX/FFFE07D1/00010000/E000XXXXXXXXXXXX.
 Writes profiles/<gamertag>/:
   profile.toml   the gamertag and XUID the game will see
   manifest.bin   the profile's avatar (setting 0x63E80044 of FFFE07D1.gpd)
+  gamerpic.txt, gamerpic.png
+                 the profile's gamer picture: its key (setting 0x4064000F) and the
+                 picture itself (image 0x8000 of FFFE07D1.gpd)
   achievements.toml
                  the Doritos Crash Course achievements already earned, when the
                  profile has played it (58410A71.gpd); the game picks them up the
                  first time the profile signs in
+
+--picture-only gives a profile imported before the gamer pictures its picture,
+and changes nothing else.
 """
 import argparse, os, re, struct, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,6 +28,9 @@ from stfs_extract import STFS
 
 TITLE_ID = '58410A71'
 AVATAR_INFO_1 = 0x63E80044  # XPROFILE_GAMERCARD_AVATAR_INFO_1
+PICTURE_KEY = 0x4064000F    # XPROFILE_GAMERCARD_PICTURE_KEY
+GAMER_PICTURE = 0x8000      # the dashboard GPD's image: the profile's gamer picture
+PNG = b'\x89PNG\r\n\x1a\n'
 EARNED = 0x00020000         # achievement flag: earned
 
 
@@ -60,6 +70,31 @@ def avatar_manifest(gpd):
     return None
 
 
+def gamer_picture(gpd):
+    """(key, png) of the profile's gamer picture; either can be None."""
+    key = png = None
+    for ns, eid, data in gpd_entries(gpd):
+        if ns == 3 and eid == PICTURE_KEY and len(data) >= 0x18:
+            size = struct.unpack_from('>I', data, 0x10)[0]
+            text = data[0x18:0x18 + size].decode('utf-16-be', 'ignore').split('\0', 1)[0]
+            if re.fullmatch(r'[0-9A-Fa-f]{24}', text.strip()):
+                key = text.strip().lower()
+        elif ns == 2 and eid == GAMER_PICTURE and data[:8] == PNG:
+            png = data
+    return key, png
+
+
+def write_picture(out, dash):
+    key, png = gamer_picture(dash) if dash else (None, None)
+    if not key or not png:
+        print('  gamer picture: none in the profile, it shows its avatar')
+        return
+    open(os.path.join(out, 'gamerpic.png'), 'wb').write(png)
+    with open(os.path.join(out, 'gamerpic.txt'), 'w', newline='\n') as f:
+        f.write(key + '\n')
+    print(f'  gamer picture: {key}')
+
+
 def earned_achievements(gpd):
     """{id: filetime} of the achievements a title GPD marks as earned."""
     earned = {}
@@ -82,6 +117,8 @@ def main():
     ap.add_argument('profile', help='Xbox 360 profile package (E000...)')
     ap.add_argument('--profiles', default='profiles', help='the profiles folder (default: profiles)')
     ap.add_argument('--gamertag', help='use this gamertag instead of the profile\'s')
+    ap.add_argument('--picture-only', action='store_true',
+                    help='only give the gamer picture to a profile imported before')
     a = ap.parse_args()
 
     raw = open(a.profile, 'rb').read(0x1000)
@@ -110,6 +147,12 @@ def main():
         sys.exit('the profile has no usable XUID')
 
     out = os.path.join(a.profiles, gamertag)
+    if a.picture_only:
+        if not os.path.exists(os.path.join(out, 'profile.toml')):
+            sys.exit(f'{out} is not a profile; import it without --picture-only')
+        print(f'{out}: {gamertag}')
+        write_picture(out, dash)
+        return
     if os.path.exists(os.path.join(out, 'profile.toml')):
         sys.exit(f'{out} already exists; delete it first or pick another --gamertag')
     os.makedirs(out, exist_ok=True)
@@ -122,6 +165,7 @@ def main():
         print('  avatar: manifest.bin')
     else:
         print('  avatar: none in the profile, the game gives it a random one')
+    write_picture(out, dash)
 
     game = read_from_package(a.profile, f'{TITLE_ID}.gpd')
     earned = earned_achievements(game) if game else {}

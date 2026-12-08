@@ -9,6 +9,8 @@ dumps/
 /avatar/
 # sons do guia do console (Microsoft), do tools/prepare_sounds.py
 /sounds/
+# imagens do jogador do console (Microsoft), do tools/prepare_gamerpics.py
+/gamerpics/
 # perfis locais (gamertag, XUID, avatar, conquistas importadas)
 /profiles/
 # arquivos do title update (patch.pak, AvatarAwards) e pacotes de DLC

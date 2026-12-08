@@ -24,6 +24,7 @@
 
 #include "../avatar/avatar_profile.h"
 #include "../ui/ui_common.h"
+#include "gamer_picture.h"
 
 namespace dcc {
 namespace {
@@ -100,6 +101,7 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
     retired_pictures_.clear();
     if (state_->done) {
       pictures_.clear();
+      gamer_pictures_.clear();
       return false;
     }
     size_ = io.DisplaySize;
@@ -157,6 +159,10 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
       retired_pictures_.push_back(std::move(texture));
     }
     pictures_.clear();
+    for (auto& [name, texture] : gamer_pictures_) {
+      retired_pictures_.push_back(std::move(texture));
+    }
+    gamer_pictures_.clear();
   }
 
   void Choose(int index) {
@@ -407,6 +413,24 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
     return pictures_.emplace(profile.gamertag, std::move(texture)).first->second.get();
   }
 
+  // The profile's gamer picture, when it shows one rather than its avatar.
+  ui::Texture* GamerPicture(const Profile& profile) {
+    auto found = gamer_pictures_.find(profile.gamertag);
+    if (found != gamer_pictures_.end()) {
+      return found->second.get();
+    }
+    std::unique_ptr<ui::Texture> texture;
+    gamerpic::Picture picture;
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    if (gamerpic::LoadChosen(profile.dir, &picture) &&
+        ui::DecodePng(picture.png.data(), picture.png.size(), &w, &h, &rgba)) {
+      texture = std::make_unique<ui::Texture>();
+      texture->Set(w, h, rgba.data());
+    }
+    return gamer_pictures_.emplace(profile.gamertag, std::move(texture)).first->second.get();
+  }
+
   void DrawCards(ImDrawList* dl) {
     const std::string title = T("Who's playing?");
     const ImVec2 t = fonts_.Measure(true, S(34), title.c_str());
@@ -434,7 +458,15 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
       }
       const Profile& profile = profiles_[i];
       ui::Texture* texture = Picture(profile);
-      if (texture && texture->ready()) {
+      if (ui::Texture* gamer = GamerPicture(profile); gamer && gamer->ready()) {
+        // A gamer picture: square, framed, in the middle of the card.
+        const float side = std::min(picture.z, picture.w) * 0.82f;
+        const ImVec2 p = {picture.x + (picture.z - side) / 2, picture.y + (picture.w - side) / 2};
+        dl->AddRectFilled({p.x - S(3), p.y - S(3)}, {p.x + side + S(3), p.y + side + S(3)},
+                          focus ? IM_COL32(10, 20, 36, 120) : IM_COL32(0, 0, 0, 110), S(4));
+        dl->AddImageRounded(gamer->ref(), p, {p.x + side, p.y + side}, {0, 0}, {1, 1},
+                            IM_COL32(255, 255, 255, 255), S(3));
+      } else if (texture && texture->ready()) {
         // Fit the picture in its box, keeping its shape.
         const float k = std::min(picture.z / texture->width(), picture.w / texture->height());
         const float w = texture->width() * k, h = texture->height() * k;
@@ -571,6 +603,7 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
   std::shared_ptr<PickerState> state_;
   std::vector<Profile> profiles_;
   std::map<std::string, std::unique_ptr<ui::Texture>> pictures_;
+  std::map<std::string, std::unique_ptr<ui::Texture>> gamer_pictures_;
   std::vector<std::unique_ptr<ui::Texture>> retired_pictures_;
   std::optional<Modal> modal_;
   std::vector<ImVec4> legend_rects_;
