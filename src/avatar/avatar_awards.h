@@ -29,6 +29,7 @@ struct Award {
   uint16_t award = 0;
   std::string name;
   std::vector<uint8_t> asset;  // The STRB file.
+  std::vector<uint8_t> icon;   // icon.png, when the package has one.
 };
 
 // Reads the award packages of the title from |package|. Nothing when it is missing.
@@ -39,6 +40,9 @@ const Award* Find(const uint8_t* id);
 
 // The STRB file of an awarded item, by its asset ID.
 std::optional<std::span<const uint8_t>> FindAsset(const uint8_t* id);
+
+// Every award the title has, in the order they were read.
+std::vector<const Award*> All();
 
 // The awards the active profile was given, in the order they came.
 std::vector<const Award*> Owned();

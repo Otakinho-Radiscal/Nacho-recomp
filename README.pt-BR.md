@@ -47,8 +47,12 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
   com prévia em 3D, e o jogo troca na hora
 - **Perfis**: uma tela "Quem vai jogar?" ao abrir o jogo; cada perfil tem gamertag, XUID, avatar, saves e
   conquistas próprios, e dá para importar perfis do Xbox 360
+- **O guia**: o botão **Guide** do controle (ou **F1**) abre um menu do port no estilo do guia do Xbox 360,
+  com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, o editor de avatar,
+  configurações de vídeo e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
+  o `tools/prepare_sounds.py` o guia toca os sons do próprio console
 - **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
-  *Achievements* do jogo abre a tela de conquistas (também no F7)
+  *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
   partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
   editor de avatar
@@ -168,6 +172,18 @@ Ctrl+Z, Q/E para girar) ou o mouse. *Salvar e sair* grava o `manifest.bin` do pe
 arquivo antigo como `manifest.orig.bin`. Os visuais salvos ficam na pasta `outfits/` do perfil. Os controles do jogo
 ficam pausados enquanto o editor está aberto.
 
+O guia (botão **Guide** do controle, ou **F1**) toca os sons do próprio console quando eles estão em `sounds/`.
+Eles vêm da mesma atualização de sistema:
+
+```powershell
+python tools\prepare_sounds.py --pacote "<atualização>\$SystemUpdate\su20076000_00000000"
+```
+
+Os sons são XMA, então o script precisa do PyAV (`pip install av`) ou do `ffmpeg` no PATH. Sem eles o guia fica
+mudo. No Windows, a Xbox Game Bar pega o botão Guide por padrão: desligue *Abrir a Xbox Game Bar usando este botão
+em um controle* em Configurações → Jogos → Xbox Game Bar, ou use o F1. No guia, LB e RB (ou Page Up e Page Down)
+trocam de lâmina, A seleciona, B volta e Y sai do jogo (depois de perguntar). As configurações mudadas ali ficam salvas no `dcc.toml`.
+
 ### 6. Update e a DLC City Lights (opcional)
 
 A DLC *City Lights* (pistas de Londres e Vegas) precisa do title update do jogo, que também traz as três
@@ -221,12 +237,14 @@ nacho-recomp/
 │   ├── dcc_hooks.cpp       hooks do jogo (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             exports XamAvatar* e LDI* (adaptado do Kixenia)
 │   │   └── ui/             editor de avatar (overlay) e renderizador de avatar na CPU
+│   ├── guide/              o guia (botão Guide / F1), os avisos e os sons
 │   ├── profile/            perfis e a tela "Quem vai jogar?"
-│   ├── ui/                 fontes, texturas e desenho usados pelas duas telas
+│   ├── ui/                 fontes, texturas, desenho e o controle, usados pelas telas
 │   └── xam/                telas do sistema que o jogo abre (conquistas)
 ├── patches/rexglue-sdk/    patches do SDK (perfis, nomes de save)
 ├── thirdparty/mspack/      libmspack (decodificador LZX)
-├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py
+├── thirdparty/stb/         stb_image (decodificador PNG, para as figuras das conquistas e prêmios)
+├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py, prepare_sounds.py
 ├── re/                     mapa de classes do RTTI, lista de imports, script do Ghidra
 ├── docs/                   notas de engenharia reversa
 ├── dcc_manifest.toml       configuração do codegen do jogo original (uma jump table manual)
@@ -234,7 +252,7 @@ nacho-recomp/
 └── dev-shell.ps1           terminal de build do Windows
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
 pelo git.
 
 ## Ferramentas
@@ -247,6 +265,7 @@ pelo git.
 | `tools/pak_extract.py data.pak <saída> [--list]` | Extrai o `data.pak` do jogo (LZMA) |
 | `tools/callgraph.py generated/default callers <func>` | Mostra quem chama uma função no C++ gerado (`generated/tu` com o update) |
 | `tools/prepare_avatar.py` | Monta a pasta `avatar/` a partir da atualização do sistema e de um perfil |
+| `tools/prepare_sounds.py` | Tira os sons do guia da atualização do sistema para `sounds/` |
 | `tools/import_profile.py` | Transforma um perfil do Xbox 360 num perfil daqui (XUID, avatar, conquistas) |
 | `tools/apply_title_update.py <pacote do TU>` | Aplica o title update no `default.xex` para recompilar (`--revert` desfaz) |
 | `re/ghidra_apply_rtti_names.py` | Nomeia as funções virtuais no Ghidra a partir do mapa RTTI |
@@ -261,7 +280,7 @@ pelo git.
 - [x] Title update e a DLC City Lights
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
-- [ ] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
+- [x] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
   conquista no mesmo estilo
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
@@ -284,13 +303,15 @@ O nacho-recomp é distribuído sob a [GNU GPL v3](LICENSE). O código de terceir
 |---|---|---|
 | `src/avatar/` | adaptado do Kixenia / Xenia | BSD (`src/avatar/LICENSE.kixenia`) |
 | `thirdparty/mspack/` | libmspack | LGPL-2.1 (`COPYING.LIB`) |
+| `thirdparty/stb/` | stb_image | MIT ou domínio público (no próprio arquivo) |
 | SDK (dependência, não incluído) | ReXGlue SDK | BSD-3-Clause |
 
 ### Aviso legal
 
 Este repositório **não contém** arquivos do jogo nem do sistema do Xbox 360: nada de `default.xex`, `data.pak`,
-código gerado pelo recompilador, executáveis compilados ou assets de avatar. Você precisa da sua própria cópia do
-Doritos Crash Course e, para os avatares, da atualização de sistema do 360 e do seu perfil.
+código gerado pelo recompilador, executáveis compilados, assets de avatar ou sons do console. Você precisa da sua
+própria cópia do Doritos Crash Course e, para os avatares e os sons do guia, da atualização de sistema do 360 e do
+seu perfil.
 
 Doritos Crash Course e Doritos pertencem aos seus respectivos donos (Frito-Lay, Microsoft, Wanako Games /
 Behaviour Interactive). O nacho-recomp é um projeto de fãs, sem vínculo com nenhum deles.

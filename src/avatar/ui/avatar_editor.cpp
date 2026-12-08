@@ -43,6 +43,7 @@
 #include "../avatar_awards.h"
 #include "../avatar_profile.h"
 #include "../../profile/profile_store.h"
+#include "../../ui/game_pad.h"
 #include "../../ui/ui_common.h"
 #include "../util/avatar_editing.h"
 #include "../util/avatar_manifest.h"
@@ -67,35 +68,16 @@ double Seconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-// When the editor last drew a frame: the game's input is held back while
-// that is recent, so a hidden editor never leaves the controllers dead.
-std::atomic<double> last_draw{-1.0};
-
-bool EditorOnScreen() {
-  return Seconds() - last_draw.load() < 0.3;
-}
-
-// Player 1's controller as the game last read it (before the editor blanks
-// it). The editor reads the pad from here: calling the input system from the
-// UI thread can deadlock with a guest thread that holds it while the SDL
-// driver waits for the UI thread.
-std::atomic<uint64_t> pad_snapshot{0};
-
-struct PadSnapshot {
-  uint16_t buttons = 0;
-  uint8_t left_trigger = 0, right_trigger = 0;
-  int16_t thumb_lx = 0, thumb_ly = 0;
-};
+// The editor reads player 1's controller through ui/game_pad.h, which also
+// holds the game's input back while it draws.
+using PadSnapshot = dcc::pad::State;
 
 PadSnapshot ReadPad() {
-  const uint64_t v = pad_snapshot.load();
-  PadSnapshot pad;
-  pad.buttons = uint16_t(v);
-  pad.left_trigger = uint8_t(v >> 16);
-  pad.right_trigger = uint8_t(v >> 24);
-  pad.thumb_lx = int16_t(uint16_t(v >> 32));
-  pad.thumb_ly = int16_t(uint16_t(v >> 48));
-  return pad;
+  return dcc::pad::Read();
+}
+
+bool EditorOnScreen() {
+  return dcc::pad::OnScreen(dcc::pad::Screen::kAvatarEditor);
 }
 
 // --- Text ----------------------------------------------------------------------
@@ -738,7 +720,7 @@ class AvatarEditor final : public rex::ui::DialogBase {
   }
 
   bool Draw(ImGuiIO& io) override {
-    last_draw.store(Seconds());
+    dcc::pad::MarkDrawn(dcc::pad::Screen::kAvatarEditor);
     if (close_) {
       close_ = false;
       Reset();
@@ -2595,20 +2577,6 @@ constexpr rex::ui::OverlayConfig kOverlays[] = {
     {"avatar", {rex::VirtualKey::kF6}, MakeEditor},
 };
 
-// Back + Y on player 1's controller opens the editor too.
-std::atomic<bool> combo_held{false};
-void WatchCombo(uint16_t buttons) {
-  const bool held = (buttons & (rex::hid::kPadBack | rex::hid::kPadY)) ==
-                    (rex::hid::kPadBack | rex::hid::kPadY);
-  if (held && !combo_held.exchange(true)) {
-    if (g_ui) {
-      g_ui->PostTask([] { g_ui->ShowOverlay("avatar", true); });
-    }
-  } else if (!held) {
-    combo_held = false;
-  }
-}
-
 }  // namespace
 
 namespace dcc {
@@ -2621,6 +2589,13 @@ void RegisterAvatarEditor(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input,
   if (auto added = ui.AddOverlays(kOverlays); !added) {
     REXLOG_WARN("Avatar editor: overlay not added ({})", added.error().message);
   }
+  // Back + Y on player 1's controller opens the editor too (not over the
+  // guide, which has its own way here).
+  dcc::pad::OnPress(rex::hid::kPadBack | rex::hid::kPadY, [] {
+    if (g_ui && !dcc::pad::OnScreen(dcc::pad::Screen::kGuide)) {
+      g_ui->PostTask([] { g_ui->ShowOverlay("avatar", true); });
+    }
+  });
 }
 
 bool AvatarEditorVisible() {
@@ -2664,89 +2639,3 @@ void RefreshProfilePictureSoon() {
 }
 
 }  // namespace dcc
-
-// ---------------------------------------------------------------------------
-// The game's controller reads, held back while the editor is open
-// ---------------------------------------------------------------------------
-//
-// The pad reads the game makes, for the editor (a snapshot of the pad, the
-// Back + Y shortcut, and no input to the game while it is open) and so that a
-// failed read gives the game an empty pad.
-//
-//                       original      title update
-// XInputGetState        sub_823E0AE0  sub_822643E8  (user, state) -> XamInputGetState(user, 1, state)
-// XInputGetStateEx      sub_823E0AD8  sub_822643E0  (user, flags, state) -> XamInputGetState
-// XInputGetKeystroke    sub_823E0BB8  sub_822644C0  (user, reserved, keystroke)
-
-#if DCC_TITLE_UPDATE
-#define DCC_XINPUT_GET_STATE sub_822643E8
-#define DCC_XINPUT_GET_STATE_EX sub_822643E0
-#define DCC_XINPUT_GET_KEYSTROKE sub_822644C0
-#else
-#define DCC_XINPUT_GET_STATE sub_823E0AE0
-#define DCC_XINPUT_GET_STATE_EX sub_823E0AD8
-#define DCC_XINPUT_GET_KEYSTROKE sub_823E0BB8
-#endif
-// REX_DETOUR pastes the name, so the version's name is expanded first.
-#define DCC_DETOUR(name, Ret, params) REX_DETOUR(name, Ret, params)
-
-namespace {
-
-uint8_t* GuestBytes(uint32_t address) {
-  return address ? xe::guest_address_space().TranslateVirtual<uint8_t*>(address) : nullptr;
-}
-
-void AfterGetState(uint32_t user, uint32_t state_address, uint32_t result) {
-  uint8_t* state = GuestBytes(state_address);
-  if (!state) {
-    return;
-  }
-  if (result != 0) {
-    // A failed call leaves no stale input behind. Each frame the game ORs the
-    // buttons of a second XInputGetStateEx (flags 8) into the pad's without
-    // checking the result, and ReXGlue fails that call without touching the
-    // state. In the title update that state is stack memory holding part of a
-    // pointer (0x82C0: Y, RB and both stick clicks), so "restart chunk" read
-    // as held and the avatar went back to the start as soon as it moved.
-    std::memset(state, 0, 16);
-    return;
-  }
-  // XINPUT_STATE: the packet number, then XINPUT_GAMEPAD (big endian):
-  // buttons, the triggers, then the sticks.
-  if ((user & 0xFF) == 0 || (user & 0xFF) == 0xFF) {
-    const uint16_t buttons = uint16_t(state[4] << 8 | state[5]);
-    const uint16_t lx = uint16_t(state[8] << 8 | state[9]);
-    const uint16_t ly = uint16_t(state[10] << 8 | state[11]);
-    pad_snapshot.store(uint64_t(buttons) | uint64_t(state[6]) << 16 | uint64_t(state[7]) << 24 |
-                       uint64_t(lx) << 32 | uint64_t(ly) << 48);
-    WatchCombo(buttons);
-  }
-  if (EditorOnScreen()) {
-    std::memset(state + 4, 0, 12);
-  }
-}
-
-}  // namespace
-
-DCC_DETOUR(DCC_XINPUT_GET_STATE, u32, (u32 user, u32 state)) {
-  const u32 result = original(user, state);
-  AfterGetState(user, state, result);
-  return result;
-}
-
-DCC_DETOUR(DCC_XINPUT_GET_STATE_EX, u32, (u32 user, u32 flags, u32 state)) {
-  const u32 result = original(user, flags, state);
-  AfterGetState(user, state, result);
-  return result;
-}
-
-DCC_DETOUR(DCC_XINPUT_GET_KEYSTROKE, u32, (u32 user, u32 reserved, u32 keystroke)) {
-  const u32 result = original(user, reserved, keystroke);
-  if (result == 0 && EditorOnScreen()) {
-    if (uint8_t* k = GuestBytes(keystroke)) {
-      std::memset(k, 0, 8);
-    }
-    return 0x10D2;  // ERROR_EMPTY: no keystroke
-  }
-  return result;
-}

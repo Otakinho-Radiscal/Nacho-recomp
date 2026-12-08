@@ -5,7 +5,9 @@
 #include <format>
 #include <string>
 
+#include <rex/apu/audio_system.h>
 #include <rex/app/title_app.h>
+#include <rex/hid/input_system.h>
 #include <rex/kernel/kernel_settings.h>
 #include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
@@ -18,8 +20,10 @@
 #include "avatar/avatar_awards.h"
 #include "avatar/ui/avatar_editor.h"
 #include "dcc_init.h"
+#include "guide/guide.h"
 #include "profile/profile_picker.h"
 #include "profile/profile_store.h"
+#include "ui/game_pad.h"
 #include "xam/xam_ui_exports.h"
 
 class DccApp : public rex::app::TitleApp {
@@ -155,9 +159,22 @@ class DccApp : public rex::app::TitleApp {
   rex::Result<void> OnInit() override {
     // F6 (or Back + Y on the controller) opens the avatar editor.
     dcc::RegisterAvatarEditor(GetUI(), GetInput(), GetTitleRuntime());
-    // The game's "Achievements" button opens the achievements overlay (F7).
+    // The Guide button (or F1) opens the guide. The pad reports the button to
+    // the port, which keeps it from the game as a console does.
+    if (auto set = GetInput().GetSettings().guide_button.Set(rex::SettingLayer::kTitle, true);
+        !set) {
+      REXLOG_DEBUG("Guide: hid.guide_button keeps its value, {}", set.error().message);
+    }
+    dcc::guide::Register(GetUI(), [this] { RequestShutdown(); });
+    // The game's "Achievements" button opens the guide's achievements.
     dcc::SetXamUISystem(GetUI());
     return rex::Ok();
+  }
+
+  void OnShutdown() override {
+    dcc::guide::Detach();
+    dcc::pad::Stop();
+    TitleApp::OnShutdown();
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
@@ -190,6 +207,11 @@ class DccApp : public rex::app::TitleApp {
       // The picker's picture of the avatar, drawn once the game runs.
       dcc::RefreshProfilePictureSoon();
     }
+    // The guide's achievements, pop-ups and sounds.
+    dcc::guide::Attach(title, GetAudio());
+    // Player 1's controller for the port's screens, should the game stop
+    // reading it while one is up.
+    dcc::pad::Start(GetInput());
     return rex::Ok();
   }
 };

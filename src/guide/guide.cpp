@@ -1,0 +1,1836 @@
+// nacho-recomp: the guide (see guide.h).
+//
+// Drawn with ImGui shapes in the spirit of the 2008 dashboard's guide: a
+// slate panel with the blade's name on its spine, the other blades as
+// cards stacked on either side, the clock and the player's picture above,
+// the controller's buttons below. No console artwork or fonts are used;
+// the look is redrawn from scratch.
+
+#include "guide.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cfloat>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <deque>
+#include <format>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <rex/apu/audio_system.h>
+#include <rex/filesystem/file_system_factory.h>
+#include <rex/filesystem/xdbf.h>
+#include <rex/hid/pad.h>
+#include <rex/kernel/module.h>
+#include <rex/kernel/object/module_object.h>
+#include <rex/kernel/object/notification_broadcaster.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/module.h>
+#include <rex/path_settings.h>
+#include <rex/setting.h>
+#include <rex/settings_registry.h>
+#include <rex/string/text.h>
+#include <rex/title.h>
+#include <rex/ui/style.h>
+#include <rex/ui/ui_system.h>
+#include <rex/utility.h>
+#include <rex/xam/achievement_manager.h>
+#include <rex/xam/content_manager.h>
+
+#include "../avatar/avatar_awards.h"
+#include "../avatar/avatar_profile.h"
+#include "../avatar/xe_compat.h"
+#include "../profile/profile_store.h"
+#include "../ui/game_pad.h"
+#include "../ui/ui_common.h"
+#include "guide_sounds.h"
+
+namespace dcc::guide {
+namespace {
+
+using dcc::sounds::Play;
+using dcc::sounds::Sound;
+using dcc::ui::Fonts;
+using dcc::ui::Texture;
+
+double Now() {
+  static const auto start = std::chrono::steady_clock::now();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+float Ease(float t) {
+  t = std::clamp(t, 0.0f, 1.0f);
+  return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+}
+
+// --- Text ----------------------------------------------------------------------
+
+bool portuguese = false;
+
+const char* T(const char* en) {
+  if (!portuguese) {
+    return en;
+  }
+  static const std::unordered_map<std::string_view, const char*> kPt = {
+      {"Resume game", "Continuar jogo"},
+      {"Achievements", "Conquistas"},
+      {"Avatar editor", "Editor de avatar"},
+      {"Quit game", "Sair do jogo"},
+      {"About", "Sobre"},
+      {"Video", "V\xC3\xAD" "deo"},
+      {"Settings", "Configura\xC3\xA7\xC3\xB5" "es"},
+      {"Full screen", "Tela cheia"},
+      {"Vertical sync", "Sincronia vertical"},
+      {"Aspect ratio", "Propor\xC3\xA7\xC3\xA3o da tela"},
+      {"Resolution scale", "Escala da resolu\xC3\xA7\xC3\xA3o"},
+      {"Stretch", "Esticar"},
+      {"On", "Ligado"},
+      {"Off", "Desligado"},
+      {"Volume", "Volume"},
+      {"Mute in the background", "Mudo em segundo plano"},
+      {"Vibration", "Vibra\xC3\xA7\xC3\xA3o"},
+      {"Guide sounds", "Sons do guia"},
+      {"after a restart", "ao reiniciar"},
+      {"Select", "Selecionar"},
+      {"Back", "Voltar"},
+      {"Change", "Mudar"},
+      {"Quit Doritos Crash Course?", "Sair do Doritos Crash Course?"},
+      {"The progress is saved after every race.",
+       "O progresso \xC3\xA9 salvo depois de cada corrida."},
+      {"Quit", "Sair"},
+      {"Cancel", "Cancelar"},
+      {"Achievement unlocked", "Conquista desbloqueada"},
+      {"Avatar awards", "Pr\xC3\xAAmios de avatar"},
+      {"Awarded", "Recebido"},
+      {"Not awarded", "N\xC3\xA3o recebido"},
+      {"Unlocked", "Desbloqueada"},
+      {"Locked", "Bloqueada"},
+      {"Unlocked on {}", "Desbloqueada em {}"},
+      {"Secret achievement", "Conquista secreta"},
+      {"Keep playing to unlock this achievement.",
+       "Continue jogando para desbloquear esta conquista."},
+      {"Award an avatar item to the player.", "D\xC3\xA1 um item de avatar ao jogador."},
+      {"{} of {} unlocked", "{} de {} desbloqueadas"},
+      {"Port build", "Vers\xC3\xA3o do port"},
+      {"Game", "Jogo"},
+      {"With the title update", "Com o title update"},
+      {"Original release", "Vers\xC3\xA3o original"},
+      {"City Lights (DLC)", "City Lights (DLC)"},
+      {"Installed", "Instalado"},
+      {"Not installed", "N\xC3\xA3o instalado"},
+      {"Console sounds", "Sons do console"},
+      {"Not found", "N\xC3\xA3o encontrados"},
+      {"Avatar parts", "Pe\xC3\xA7" "as de avatar"},
+      {"Found", "Encontradas"},
+      {"Missing", "N\xC3\xA3o encontradas"},
+      {"Profile", "Perfil"},
+      {"Shortcuts", "Atalhos"},
+      {"Guide", "Guia"},
+      {"Guide button or F1", "Bot\xC3\xA3o Guide ou F1"},
+      {"Back + Y or F6", "Back + Y ou F6"},
+      {"Advanced settings", "Configura\xC3\xA7\xC3\xB5" "es avan\xC3\xA7" "adas"},
+      {"Made with", "Feito com"},
+      {"recompiler and runtime", "recompilador e runtime"},
+      {"avatar editor and avatars", "editor e avatares"},
+      {"LZX decoder", "decodificador LZX"},
+      {"Player 1", "Jogador 1"},
+  };
+  auto it = kPt.find(en);
+  return it == kPt.end() ? en : it->second;
+}
+
+template <typename... Args>
+std::string Tf(const char* en, Args&&... args) {
+  return std::vformat(T(en), std::make_format_args(args...));
+}
+
+// --- The settings the guide changes --------------------------------------------
+
+class GuideSettings final : public rex::SettingOwner {
+ public:
+  GuideSettings() : SettingOwner("guide") {}
+
+  REX_SETTING(bool, sounds, true,
+              "Play the console's guide sounds (sounds/, from tools/prepare_sounds.py)");
+};
+
+struct Choice {
+  const char* text;  // shown, through T
+  const char* value; // the setting's text
+};
+
+struct Option {
+  const char* label;
+  std::array<const char*, 2> names;  // the second, when set, takes the same value
+  std::vector<Choice> choices;
+};
+
+const std::vector<Choice> kOnOff = {{"On", "true"}, {"Off", "false"}};
+
+const std::vector<Option>& VideoOptions() {
+  static const std::vector<Option> options = {
+      {"Full screen", {"ui.fullscreen", nullptr}, kOnOff},
+      {"Vertical sync", {"gpu.vsync", nullptr}, kOnOff},
+      {"Aspect ratio",
+       {"ui.aspect_ratio", nullptr},
+       {{"Stretch", "stretch"}, {"4:3", "4:3"}, {"16:9", "16:9"}, {"16:10", "16:10"},
+        {"21:9", "21:9"}}},
+      {"Resolution scale",
+       {"gpu.resolution_scale_x", "gpu.resolution_scale_y"},
+       {{"1x", "1"}, {"2x", "2"}, {"3x", "3"}, {"4x", "4"}}},
+  };
+  return options;
+}
+
+const std::vector<Option>& SystemOptions() {
+  static const std::vector<Option> options = {
+      {"Volume",
+       {"apu.gain", nullptr},
+       {{"0%", "0"},
+        {"10%", "0.1"},
+        {"20%", "0.2"},
+        {"30%", "0.3"},
+        {"40%", "0.4"},
+        {"50%", "0.5"},
+        {"60%", "0.6"},
+        {"70%", "0.7"},
+        {"80%", "0.8"},
+        {"90%", "0.9"},
+        {"100%", "1"}}},
+      {"Mute in the background", {"apu.mute_unfocused", nullptr}, kOnOff},
+      {"Vibration", {"hid.vibration", nullptr}, kOnOff},
+      {"Guide sounds", {"guide.sounds", nullptr}, kOnOff},
+  };
+  return options;
+}
+
+rex::SettingBase* FindSetting(const char* name) {
+  if (!name) {
+    return nullptr;
+  }
+  auto found = REX_SETTINGS().Find(name);
+  return found ? *found : nullptr;
+}
+
+bool SameValue(const std::string& a, const char* b) {
+  if (a == b) {
+    return true;
+  }
+  char* end_a = nullptr;
+  char* end_b = nullptr;
+  const double x = std::strtod(a.c_str(), &end_a);
+  const double y = std::strtod(b, &end_b);
+  return end_a && *end_a == '\0' && end_a != a.c_str() && end_b && *end_b == '\0' &&
+         end_b != b && std::fabs(x - y) < 1e-6;
+}
+
+// The choice the setting holds, or -1.
+int CurrentChoice(const Option& option, std::string* raw) {
+  rex::SettingBase* setting = FindSetting(option.names[0]);
+  if (!setting) {
+    return -1;
+  }
+  const std::string text = setting->GetText();
+  if (raw) {
+    *raw = text;
+  }
+  for (size_t i = 0; i < option.choices.size(); ++i) {
+    if (SameValue(text, option.choices[i].value)) {
+      return int(i);
+    }
+  }
+  return -1;
+}
+
+bool RestartPending(const Option& option) {
+  for (const char* name : option.names) {
+    if (rex::SettingBase* setting = FindSetting(name); setting && setting->IsRestartPending()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Moves the option |step| choices on, keeps it in the config file. False when
+// the value can't change (the command line or the code holds it).
+bool StepOption(const Option& option, int step) {
+  const int count = int(option.choices.size());
+  const int now = CurrentChoice(option, nullptr);
+  const int next = now < 0 ? 0 : std::clamp(now + step, 0, count - 1);
+  if (next == now) {
+    return false;
+  }
+  const char* value = option.choices[size_t(next)].value;
+  for (const char* name : option.names) {
+    rex::SettingBase* setting = FindSetting(name);
+    if (!name || !setting) {
+      continue;
+    }
+    if (auto set = setting->SetText(rex::SettingLayer::kRuntime, value); !set) {
+      REXLOG_WARN("Guide: {} doesn't change, {}", name, set.error().message);
+      return false;
+    }
+  }
+  if (CurrentChoice(option, nullptr) != next) {
+    REXLOG_INFO("Guide: {} keeps the value the command line gives it", option.names[0]);
+    return false;
+  }
+  const std::filesystem::path config = REX_PATHS().config_file.Get();
+  if (auto saved = REX_SETTINGS().Save(config); !saved) {
+    REXLOG_WARN("Guide: the settings are not saved to {}, {}", rex::string::PathToUTF8(config),
+                saved.error().message);
+  }
+  return true;
+}
+
+// --- Achievement icons -----------------------------------------------------------
+
+// The PNG of an achievement's icon, from the game's XDBF resource.
+std::vector<uint8_t> AchievementIconPng(rex::kernel::TitleRuntime& title, uint32_t image_id) {
+  auto exe = title.GetModuleRegistry().GetExecutable();
+  auto* factory = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
+  if (!exe || !factory) {
+    return {};
+  }
+  auto module = title.GetObjectTable().Get<rex::kernel::ILoadedModule>(*exe);
+  if (!module) {
+    return {};
+  }
+  u32 data = 0, size = 0;
+  // X_STATUS: success is 0 and up.
+  if (int32_t(module->GetSection(std::format("{:08X}", title.GetTitleID()), &data, &size)) < 0 ||
+      !data || !size) {
+    return {};
+  }
+  const uint8_t* bytes = xe::guest_address_space().TranslateVirtual<uint8_t*>(data);
+  auto db = factory->OpenXDBF(bytes, size);
+  if (!db || !db->IsValid()) {
+    return {};
+  }
+  const rex::filesystem::XDBFBlock block =
+      db->GetEntry(rex::filesystem::XDBFSection::kImage, image_id);
+  if (!block || !block.size) {
+    return {};
+  }
+  return std::vector<uint8_t>(block.buffer, block.buffer + block.size);
+}
+
+// Pictures made on demand from PNG bytes; made and dropped in a Draw.
+class IconCache {
+ public:
+  void Clear() { textures_.clear(); }
+
+  Texture* Get(const std::string& key, const std::vector<uint8_t>& png) {
+    auto it = textures_.find(key);
+    if (it != textures_.end()) {
+      return it->second.get();
+    }
+    std::unique_ptr<Texture> texture;
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    if (!png.empty() && dcc::ui::DecodePng(png.data(), png.size(), &w, &h, &rgba)) {
+      texture = std::make_unique<Texture>();
+      texture->Set(w, h, rgba.data());
+    }
+    return (textures_[key] = std::move(texture)).get();
+  }
+
+ private:
+  std::map<std::string, std::unique_ptr<Texture>> textures_;
+};
+
+std::string FormatDate(uint64_t filetime) {
+  if (!filetime) {
+    return {};
+  }
+  // FILETIME: 100 ns since 1601.
+  const int64_t seconds = int64_t(filetime / 10000000ULL) - 11644473600LL;
+  const std::time_t t = std::time_t(seconds);
+  std::tm tm{};
+#if defined(_WIN32)
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  char text[32];
+  std::strftime(text, sizeof(text), portuguese ? "%d/%m/%Y" : "%m/%d/%Y", &tm);
+  return text;
+}
+
+std::string Clock() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#if defined(_WIN32)
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  char text[16];
+  std::strftime(text, sizeof(text), portuguese ? "%H:%M" : "%I:%M %p", &tm);
+  std::string s = text;
+  if (!portuguese && s.size() > 1 && s[0] == '0') {
+    s.erase(0, 1);
+  }
+  return s;
+}
+
+// --- Shared state --------------------------------------------------------------
+
+class Toast;
+
+struct Shared {
+  rex::ui::IUISystem* ui = nullptr;
+  rex::kernel::TitleRuntime* title = nullptr;
+  std::function<void()> quit;
+  std::unique_ptr<GuideSettings> settings;
+  rex::ScopeGuard unlock_listener;
+  Toast* toast = nullptr;  // owned by the UI system
+  std::atomic<bool> want_achievements{false};
+  std::atomic<bool> close_requested{false};
+  std::atomic<bool> told_game{false};  // XN_SYS_UI is up
+  int guide_frame = -100;              // the ImGui frame the guide last drew
+};
+
+Shared& G() {
+  static Shared shared;
+  return shared;
+}
+
+// XN_SYS_UI: the game pauses and holds its input while the system UI is up.
+void TellGame(bool up) {
+  Shared& g = G();
+  if (g.told_game.exchange(up) == up || !g.title) {
+    return;
+  }
+  g.title->GetNotificationBroadcaster().BroadcastNotification(0x00000009, up ? 1 : 0);
+}
+
+// --- Drawing helpers -------------------------------------------------------------
+
+ImU32 Rgba(int r, int g, int b, float a) {
+  return IM_COL32(r, g, b, int(std::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f));
+}
+
+// A rounded rectangle with a vertical gradient.
+void GradientRect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bottom, float rounding,
+                  ImDrawFlags flags = 0) {
+  const int start = dl->VtxBuffer.Size;
+  dl->AddRectFilled(a, b, top, rounding, flags);
+  ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, {a.x, a.y},
+                                                {a.x, b.y}, top, bottom);
+}
+
+// Text turned a quarter clockwise around |center|: it reads top to bottom.
+void VerticalText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 colour,
+                  const char* text) {
+  const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+  const int start = dl->VtxBuffer.Size;
+  dl->PushClipRectFullScreen();
+  dl->AddText(font, size, {std::floor(center.x - ts.x / 2), std::floor(center.y - ts.y / 2)},
+              colour, text);
+  dl->PopClipRect();
+  for (int i = start; i < dl->VtxBuffer.Size; ++i) {
+    ImVec2& p = dl->VtxBuffer[i].pos;
+    const float dx = p.x - center.x;
+    const float dy = p.y - center.y;
+    p = {center.x - dy, center.y + dx};
+  }
+}
+
+// A controller's face button as the guide drew them: a glassy coloured dome
+// with a dark rim, light gathering at its top and bottom, and its letter
+// pressed into it.
+void ButtonGlyph(ImDrawList* dl, const Fonts& fonts, ImVec2 c, float r, char letter, float alpha) {
+  float cr = 156, cg = 204, cb = 38;  // A
+  switch (letter) {
+    case 'B': cr = 202, cg = 38, cb = 54; break;
+    case 'X': cr = 44, cg = 116, cb = 226; break;
+    case 'Y': cr = 240, cg = 210, cb = 28; break;
+    default: break;
+  }
+  auto shade = [&](float k, float a = 1.0f) {
+    return Rgba(int(std::min(255.0f, cr * k)), int(std::min(255.0f, cg * k)),
+                int(std::min(255.0f, cb * k)), a * alpha);
+  };
+  // Its shadow, a thin rim, then the dome, bright almost to the edge.
+  dl->AddCircleFilled({c.x, c.y + r * 0.12f}, r * 1.05f, Rgba(0, 0, 0, 0.45f * alpha), 32);
+  dl->AddCircleFilled(c, r, shade(0.45f), 32);
+  dcc::ui::RadialGradient(dl, c, {r * 0.9f, r * 0.9f}, shade(1.22f), shade(0.82f));
+  // Light through the bottom of the glass, and a gloss across the top.
+  dcc::ui::RadialGradient(dl, {c.x, c.y + r * 0.45f}, {r * 0.6f, r * 0.32f}, shade(1.45f, 0.55f),
+                          shade(1.2f, 0.0f));
+  dcc::ui::RadialGradient(dl, {c.x, c.y - r * 0.48f}, {r * 0.62f, r * 0.34f},
+                          Rgba(255, 255, 255, 0.5f * alpha), Rgba(255, 255, 255, 0.0f));
+  // The letter, pressed in and in a tone of the button: dark on A, X and Y,
+  // light on B.
+  const char text[2] = {letter, 0};
+  const float size = r * 1.45f;
+  const ImVec2 ts = fonts.Measure(false, size, text);
+  const ImVec2 at = {std::floor(c.x - ts.x / 2), std::floor(c.y - ts.y / 2)};
+  const ImU32 ink = letter == 'B' ? Rgba(255, 178, 178, 0.9f * alpha) : shade(0.48f, 0.9f);
+  const ImU32 edge = letter == 'B' ? shade(0.55f, 0.6f) : shade(1.5f, 0.5f);
+  dl->AddText(fonts.Get(false), size, {at.x, at.y + std::max(1.0f, r * 0.08f)}, edge, text);
+  dl->AddText(fonts.Get(false), size, at, ink, text);
+}
+
+// --- The guide -------------------------------------------------------------------
+
+enum BladeId { kAbout, kAchievementsBlade, kHome, kVideo, kSystem, kBladeCount };
+
+enum class Do {
+  kNothing,
+  kResume,
+  kShowAchievements,
+  kShowAwards,
+  kShowSettings,
+  kAvatarEditor,
+  kQuit,
+  kVideoOption,
+  kSystemOption,
+  kAchievement,
+  kAward,
+};
+
+struct Row {
+  std::string label;
+  std::string value;
+  Do action = Do::kNothing;
+  int index = -1;           // the option, achievement or award
+  bool header = false;      // a title, not focusable
+  bool dim = false;         // locked, not awarded
+  std::string icon;         // key of a picture in the icon cache
+};
+
+struct Blade {
+  std::string title;
+  std::vector<Row> rows;
+  int focus = 0;
+  int first = 0;  // the first row shown
+};
+
+struct AchievementView {
+  rex::Achievement info;
+  bool unlocked = false;
+  uint64_t unlock_time = 0;
+};
+
+constexpr int kVisibleRows = 7;
+
+class Guide final : public rex::ui::DialogBase {
+ public:
+  explicit Guide(const Fonts& fonts) : fonts_(fonts) {}
+
+  bool NeedsContinuousPaint() const override { return true; }
+  bool WantsExclusiveInput() const override { return false; }
+
+  void OnShow() override { start_ = true; }
+
+  bool Draw(ImGuiIO& io) override {
+    dcc::pad::MarkDrawn(dcc::pad::Screen::kGuide);
+    G().guide_frame = ImGui::GetFrameCount();
+    const double now = Now();
+    if (start_) {
+      start_ = false;
+      Start(now);
+    }
+    if (G().want_achievements.exchange(false)) {
+      SwitchTo(kAchievementsBlade, false);
+    }
+    // Closed from outside, or the avatar editor (F6) came up over it.
+    if (G().close_requested.exchange(false) ||
+        (!closing_ && dcc::pad::OnScreen(dcc::pad::Screen::kAvatarEditor))) {
+      Close(now);
+    }
+    if (closing_ && now - closed_at_ >= kCloseTime) {
+      Finish();
+      return false;
+    }
+    if (!closing_) {
+      Tick(io, now);
+    }
+    Paint(io, now);
+    return true;
+  }
+
+  void OnClose() override {}
+
+ private:
+  static constexpr double kOpenTime = 0.22;
+  static constexpr double kCloseTime = 0.14;
+
+  // --- Opening and closing ---------------------------------------------------
+
+  void Start(double now) {
+    Shared& g = G();
+    portuguese = g.title && dcc::ui::UsePortuguese(uint32_t(g.title->GetUserLanguage()));
+    opened_at_ = now;
+    closing_ = false;
+    after_close_ = nullptr;
+    confirm_.reset();
+    detail_ = -1;
+    slide_ = 0.0f;
+    pad_buttons_ = 0xFFFF;
+    nav_held_ = 0;
+    icons_.Clear();
+    picture_.reset();
+    if (const dcc::Profile* profile = dcc::ActiveProfile()) {
+      dcc::ProfilePicture picture;
+      if (dcc::LoadPicture(profile->dir, &picture)) {
+        picture_ = std::make_unique<Texture>();
+        picture_->Set(picture.width, picture.height, picture.rgba.data());
+      }
+    }
+    Build();
+    blade_ = g.want_achievements.exchange(false) ? kAchievementsBlade : kHome;
+    blades_[kHome].focus = 0;
+    bar_y_ = -1.0f;
+    TellGame(true);
+    Play(Sound::kGuideOpen);
+  }
+
+  void Close(double now, std::function<void()> then = nullptr) {
+    if (closing_) {
+      return;
+    }
+    closing_ = true;
+    closed_at_ = now;
+    after_close_ = std::move(then);
+    Play(Sound::kGuideClose);
+  }
+
+  void Finish() {
+    closing_ = false;
+    icons_.Clear();
+    picture_.reset();
+    TellGame(false);
+    if (auto then = std::exchange(after_close_, nullptr)) {
+      then();
+    }
+  }
+
+  // --- The blades ---------------------------------------------------------------
+
+  void Build() {
+    Shared& g = G();
+    achievements_.clear();
+    if (g.title) {
+      auto& manager = g.title->GetAchievementManager();
+      for (const rex::Achievement& a : manager.ListAchievements()) {
+        AchievementView view{a};
+        view.unlocked = manager.IsUnlocked(a.id);
+        view.unlock_time = manager.GetUnlockTime(a.id).value_or(0);
+        achievements_.push_back(std::move(view));
+      }
+      // The most recent unlocks first, then the locked ones in the game's order.
+      std::stable_sort(achievements_.begin(), achievements_.end(),
+                       [](const AchievementView& a, const AchievementView& b) {
+                         if (a.unlocked != b.unlocked) {
+                           return a.unlocked;
+                         }
+                         return a.unlocked && a.unlock_time > b.unlock_time;
+                       });
+    }
+    awards_ = dcc::avatar_awards::All();
+
+    const dcc::Profile* profile = dcc::ActiveProfile();
+    gamertag_ = profile ? profile->gamertag : T("Player 1");
+
+    blades_[kAbout].title = T("About");
+    blades_[kAchievementsBlade].title = T("Achievements");
+    blades_[kHome].title = gamertag_;
+    blades_[kVideo].title = T("Video");
+    blades_[kSystem].title = T("Settings");
+    for (int i = 0; i < kBladeCount; ++i) {
+      Refresh(i);
+      blades_[i].focus = FirstFocusable(i);
+      blades_[i].first = 0;
+    }
+  }
+
+  // Fills a blade's rows with what they show now.
+  void Refresh(int id) {
+    Blade& blade = blades_[id];
+    std::vector<Row>& rows = blade.rows;
+    rows.clear();
+    switch (id) {
+      case kHome: {
+        int unlocked = 0;
+        for (const auto& a : achievements_) {
+          unlocked += a.unlocked;
+        }
+        int awarded = 0;
+        for (const auto* award : awards_) {
+          awarded += dcc::avatar_awards::IsOwned(award->award);
+        }
+        rows.push_back({T("Resume game"), "", Do::kResume});
+        rows.push_back({T("Achievements"),
+                        achievements_.empty() ? "" : std::format("{}/{}", unlocked,
+                                                                 achievements_.size()),
+                        Do::kShowAchievements});
+        if (!awards_.empty()) {
+          rows.push_back({T("Avatar awards"), std::format("{}/{}", awarded, awards_.size()),
+                          Do::kShowAwards});
+        }
+        rows.push_back({T("Avatar editor"), "", Do::kAvatarEditor});
+        rows.push_back({T("Settings"), "", Do::kShowSettings});
+        rows.push_back({T("Quit game"), "", Do::kQuit});
+        break;
+      }
+      case kAchievementsBlade: {
+        int unlocked = 0;
+        uint32_t score = 0, total = 0;
+        for (const auto& a : achievements_) {
+          unlocked += a.unlocked;
+          total += a.info.gamerscore;
+          score += a.unlocked ? a.info.gamerscore : 0;
+        }
+        if (!achievements_.empty()) {
+          Row summary;
+          summary.label = Tf("{} of {} unlocked", unlocked, achievements_.size());
+          summary.value = std::format("{}/{}G", score, total);
+          summary.header = true;
+          rows.push_back(summary);
+        }
+        for (size_t i = 0; i < achievements_.size(); ++i) {
+          const AchievementView& a = achievements_[i];
+          Row row;
+          row.label = Secret(a) ? T("Secret achievement") : a.info.label;
+          row.value = std::format("{}G", a.info.gamerscore);
+          row.action = Do::kAchievement;
+          row.index = int(i);
+          row.dim = !a.unlocked;
+          row.icon = Secret(a) ? "" : std::format("a{}", a.info.image_id);
+          rows.push_back(std::move(row));
+        }
+        if (!awards_.empty()) {
+          Row header;
+          header.label = T("Avatar awards");
+          header.header = true;
+          rows.push_back(header);
+          for (size_t i = 0; i < awards_.size(); ++i) {
+            const bool owned = dcc::avatar_awards::IsOwned(awards_[i]->award);
+            Row row;
+            row.label = awards_[i]->name;
+            row.value = owned ? T("Awarded") : "";
+            row.action = Do::kAward;
+            row.index = int(i);
+            row.dim = !owned;
+            row.icon = std::format("w{}", i);
+            rows.push_back(std::move(row));
+          }
+        }
+        break;
+      }
+      case kVideo:
+      case kSystem: {
+        const auto& options = id == kVideo ? VideoOptions() : SystemOptions();
+        for (size_t i = 0; i < options.size(); ++i) {
+          std::string raw;
+          const int choice = CurrentChoice(options[i], &raw);
+          Row row;
+          row.label = T(options[i].label);
+          row.value = choice >= 0 ? T(options[i].choices[size_t(choice)].text) : raw;
+          if (RestartPending(options[i])) {
+            row.value = std::format("{} ({})", row.value, T("after a restart"));
+          }
+          row.action = id == kVideo ? Do::kVideoOption : Do::kSystemOption;
+          row.index = int(i);
+          rows.push_back(std::move(row));
+        }
+        break;
+      }
+      case kAbout: {
+        Shared& g = G();
+        auto info = [&](std::string label, std::string value) {
+          rows.push_back({std::move(label), std::move(value)});
+        };
+        auto header = [&](std::string label) {
+          Row row;
+          row.label = std::move(label);
+          row.header = true;
+          rows.push_back(std::move(row));
+        };
+        info("nacho-recomp", std::format("{} {}", T("Port build"), __DATE__));
+        info(T("Game"), DCC_TITLE_UPDATE ? T("With the title update") : T("Original release"));
+        bool dlc = false;
+        if (g.title) {
+          for (const auto& p : g.title->GetContentManager().ListInstalledPackages()) {
+            dlc |= p.data.content_type == rex::kernel::XContentType::kMarketplaceContent;
+          }
+        }
+        info(T("City Lights (DLC)"), dlc ? T("Installed") : T("Not installed"));
+        const int found = dcc::sounds::Found();
+        info(T("Console sounds"),
+             found ? std::format("{}/{}", found, dcc::sounds::kTotal) : T("Not found"));
+        std::error_code ec;
+        info(T("Avatar parts"),
+             std::filesystem::exists(dcc::AvatarPackPath(), ec) ? T("Found") : T("Missing"));
+        if (const dcc::Profile* profile = dcc::ActiveProfile()) {
+          info(T("Profile"), profile->gamertag);
+        }
+        header(T("Shortcuts"));
+        info(T("Guide"), T("Guide button or F1"));
+        info(T("Avatar editor"), T("Back + Y or F6"));
+        info(T("Advanced settings"), "F4");
+        header(T("Made with"));
+        info("ReXGlue SDK", T("recompiler and runtime"));
+        info("Kixenia", T("avatar editor and avatars"));
+        info("libmspack", T("LZX decoder"));
+        break;
+      }
+      default:
+        break;
+    }
+    blade.focus = std::clamp(blade.focus, 0, std::max(0, int(rows.size()) - 1));
+    if (!rows.empty() && rows[size_t(blade.focus)].header) {
+      blade.focus = FirstFocusable(id);
+    }
+  }
+
+  static bool Secret(const AchievementView& a) {
+    // Without "show unachieved" a locked achievement keeps its name hidden.
+    return !a.unlocked && !(a.info.flags & 0x8);
+  }
+
+  int FirstFocusable(int id) const {
+    const auto& rows = blades_[id].rows;
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (!rows[i].header) {
+        return int(i);
+      }
+    }
+    return 0;
+  }
+
+  // --- Input --------------------------------------------------------------------
+
+  void Tick(ImGuiIO& io, double now) {
+    const float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+    if (slide_ != 0.0f) {
+      const float step = dt / 0.18f;
+      slide_ = slide_ > 0 ? std::max(0.0f, slide_ - step) : std::min(0.0f, slide_ + step);
+    }
+    PollPad(now);
+    PollKeys();
+    PollMouse(io);
+  }
+
+  void PollPad(double now) {
+    const dcc::pad::State pad = dcc::pad::Read();
+    uint16_t buttons = pad.buttons;
+    constexpr int16_t kDeadZone = 16000;
+    if (pad.thumb_ly > kDeadZone) buttons |= rex::hid::kPadDPadUp;
+    if (pad.thumb_ly < -kDeadZone) buttons |= rex::hid::kPadDPadDown;
+    if (pad.thumb_lx < -kDeadZone) buttons |= rex::hid::kPadDPadLeft;
+    if (pad.thumb_lx > kDeadZone) buttons |= rex::hid::kPadDPadRight;
+    constexpr uint16_t kDirections = rex::hid::kPadDPadUp | rex::hid::kPadDPadDown |
+                                     rex::hid::kPadDPadLeft | rex::hid::kPadDPadRight;
+    // Held when the guide opened (the Guide button itself): not a press.
+    if (pad_buttons_ == 0xFFFF) {
+      pad_buttons_ = buttons;
+      nav_held_ = buttons & kDirections;
+      nav_repeat_at_ = now + 1e9;
+      return;
+    }
+    const uint16_t pressed = buttons & ~pad_buttons_;
+    pad_buttons_ = buttons;
+    const uint16_t held = buttons & kDirections;
+    uint16_t move = 0;
+    bool repeat = false;
+    if (!held) {
+      nav_held_ = 0;
+    } else if (held != nav_held_) {
+      nav_held_ = held;
+      nav_repeat_at_ = now + 0.4;
+      move = held;
+    } else if (now >= nav_repeat_at_) {
+      nav_repeat_at_ = now + 0.11;
+      move = held;
+      repeat = true;
+    }
+    if (move & rex::hid::kPadDPadUp) Move(-1);
+    if (move & rex::hid::kPadDPadDown) Move(1);
+    if (move & rex::hid::kPadDPadLeft) Side(-1, repeat);
+    if (move & rex::hid::kPadDPadRight) Side(1, repeat);
+    if (pressed & rex::hid::kPadLeftShoulder) SwitchTo(blade_ - 1, true);
+    if (pressed & rex::hid::kPadRightShoulder) SwitchTo(blade_ + 1, true);
+    const bool after_key = now - key_pressed_at_ < 0.15;
+    if (pressed & rex::hid::kPadGuide) {
+      Close(Now());
+    } else if ((pressed & rex::hid::kPadA) && !after_key) {
+      Activate();
+    } else if ((pressed & rex::hid::kPadB) && !after_key) {
+      Back();
+    } else if ((pressed & rex::hid::kPadY) && !confirm_ && detail_ < 0) {
+      AskQuit();
+    }
+  }
+
+  void AskQuit() {
+    Play(Sound::kSelect);
+    confirm_ = Confirm{};
+  }
+
+  void PollKeys() {
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) Move(-1);
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) Move(1);
+    // A held arrow repeats, but only its first press flips the blade.
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+      Side(-1, !ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false));
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+      Side(1, !ImGui::IsKeyPressed(ImGuiKey_RightArrow, false));
+    }
+    const bool shift = ImGui::GetIO().KeyShift;
+    if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ||
+        (shift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) {
+      SwitchTo(blade_ - 1, true);
+    } else if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) ||
+               ImGui::IsKeyPressed(ImGuiKey_E, false) ||
+               ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+      SwitchTo(blade_ + 1, true);
+    }
+    // With the keyboard as a pad (hid.mnk_mode) a key can also be A or B: the
+    // pad's press is taken when the pad shows it, else the key's, once.
+    const uint16_t pad = dcc::pad::Read().buttons;
+    if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
+         ImGui::IsKeyPressed(ImGuiKey_Space, false)) &&
+        !(pad & rex::hid::kPadA)) {
+      key_pressed_at_ = Now();
+      Activate();
+    } else if ((ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) &&
+               !(pad & rex::hid::kPadB)) {
+      key_pressed_at_ = Now();
+      Back();
+    }
+  }
+
+  void PollMouse(ImGuiIO& io) {
+    const ImVec2 m = io.MousePos;
+    if (m.x < 0 || m.y < 0) {
+      return;
+    }
+    const bool moved = io.MouseDelta.x != 0 || io.MouseDelta.y != 0;
+    if (confirm_) {
+      for (int i = 0; i < 2; ++i) {
+        const ImVec4& r = confirm_rects_[size_t(i)];
+        if (m.x >= r.x && m.x < r.z && m.y >= r.y && m.y < r.w) {
+          if (moved && confirm_->focus != i) {
+            confirm_->focus = i;
+            Play(Sound::kFocus);
+          }
+          if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            Activate();
+          }
+        }
+      }
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        Back();
+      }
+      return;
+    }
+    for (const auto& [id, r] : card_rects_) {
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && m.x >= r.x && m.x < r.z &&
+          m.y >= r.y && m.y < r.w) {
+        SwitchTo(id, true);
+        return;
+      }
+    }
+    if (detail_ < 0) {
+      Blade& blade = blades_[blade_];
+      for (const auto& [index, r] : row_rects_) {
+        if (m.x < r.x || m.x >= r.z || m.y < r.y || m.y >= r.w ||
+            blade.rows[size_t(index)].header) {
+          continue;
+        }
+        if (moved && blade.focus != index) {
+          blade.focus = index;
+          Play(Sound::kFocus);
+        }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+          Activate();
+        }
+      }
+      if (io.MouseWheel != 0) {
+        Scroll(io.MouseWheel > 0 ? -1 : 1);
+      }
+    }
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      Back();
+    }
+  }
+
+  // Up and down: the next row that can be focused.
+  void Move(int dir) {
+    if (confirm_) {
+      const int next = std::clamp(confirm_->focus + dir, 0, 1);
+      if (next != confirm_->focus) {
+        confirm_->focus = next;
+        Play(Sound::kFocus);
+      }
+      return;
+    }
+    Blade& blade = blades_[blade_];
+    if (detail_ >= 0) {
+      // Through the achievements and awards, one at a time.
+      int at = detail_;
+      do {
+        at += dir;
+      } while (at >= 0 && at < int(blade.rows.size()) && blade.rows[size_t(at)].header);
+      if (at >= 0 && at < int(blade.rows.size())) {
+        detail_ = at;
+        blade.focus = at;
+        Play(Sound::kFocus);
+      }
+      return;
+    }
+    int at = blade.focus;
+    do {
+      at += dir;
+    } while (at >= 0 && at < int(blade.rows.size()) && blade.rows[size_t(at)].header);
+    if (at < 0 || at >= int(blade.rows.size())) {
+      return;
+    }
+    blade.focus = at;
+    Play(Sound::kFocus);
+  }
+
+  void Scroll(int dir) {
+    Blade& blade = blades_[blade_];
+    const int max_first = std::max(0, int(blade.rows.size()) - kVisibleRows);
+    blade.first = std::clamp(blade.first + dir, 0, max_first);
+    if (blade.focus < blade.first) {
+      Move(1);
+    } else if (blade.focus >= blade.first + kVisibleRows) {
+      Move(-1);
+    }
+  }
+
+  // Left and right: change the option focused, or flip to the next blade.
+  void Side(int dir, bool repeating) {
+    if (confirm_) {
+      Move(dir);
+      return;
+    }
+    if (detail_ < 0 && ChangeOption(dir)) {
+      return;
+    }
+    if (!repeating) {
+      SwitchTo(blade_ + dir, true);
+    }
+  }
+
+  const Option* FocusedOption() const {
+    const Blade& blade = blades_[blade_];
+    if (blade.rows.empty()) {
+      return nullptr;
+    }
+    const Row& row = blade.rows[size_t(blade.focus)];
+    if (row.action == Do::kVideoOption) {
+      return &VideoOptions()[size_t(row.index)];
+    }
+    if (row.action == Do::kSystemOption) {
+      return &SystemOptions()[size_t(row.index)];
+    }
+    return nullptr;
+  }
+
+  // True when the focused row is an option (changed or not).
+  bool ChangeOption(int dir) {
+    const Option* option = FocusedOption();
+    if (!option) {
+      return false;
+    }
+    if (StepOption(*option, dir)) {
+      if (option->names[0] == std::string_view("guide.sounds") && G().settings) {
+        dcc::sounds::SetEnabled(G().settings->sounds.Get());
+      }
+      Play(Sound::kFocus);
+      Refresh(blade_);
+    } else {
+      Play(Sound::kInactiveFocus);
+    }
+    return true;
+  }
+
+  void SwitchTo(int id, bool sound) {
+    if (confirm_) {
+      return;
+    }
+    if (id < 0 || id >= kBladeCount) {
+      return;
+    }
+    if (id == blade_) {
+      return;
+    }
+    slide_ = id > blade_ ? 1.0f : -1.0f;
+    blade_ = id;
+    detail_ = -1;
+    bar_y_ = -1.0f;
+    Refresh(id);
+    if (sound) {
+      Play(Sound(int(Sound::kBladeSwitch1) + id % 4));
+    }
+  }
+
+  void Activate() {
+    if (confirm_) {
+      const bool yes = confirm_->focus == 0;
+      confirm_.reset();
+      if (yes) {
+        Play(Sound::kSelect);
+        Close(Now(), [] {
+          if (G().quit) {
+            G().quit();
+          }
+        });
+      } else {
+        Play(Sound::kBack);
+      }
+      return;
+    }
+    Blade& blade = blades_[blade_];
+    if (blade.rows.empty()) {
+      return;
+    }
+    if (detail_ >= 0) {
+      Play(Sound::kInactiveSelect);
+      return;
+    }
+    const Row& row = blade.rows[size_t(blade.focus)];
+    switch (row.action) {
+      case Do::kResume:
+        Close(Now());
+        break;
+      case Do::kShowAchievements:
+        SwitchTo(kAchievementsBlade, true);
+        break;
+      case Do::kShowAwards: {
+        SwitchTo(kAchievementsBlade, true);
+        // Focus the first award, under its title.
+        Blade& awards = blades_[kAchievementsBlade];
+        for (size_t i = 0; i < awards.rows.size(); ++i) {
+          if (awards.rows[i].action == Do::kAward) {
+            awards.focus = int(i);
+            awards.first = std::max(0, int(i) - 1);
+            break;
+          }
+        }
+        break;
+      }
+      case Do::kShowSettings:
+        SwitchTo(kSystem, true);
+        break;
+      case Do::kAvatarEditor:
+        Play(Sound::kSelect);
+        Close(Now(), [] {
+          if (G().ui) {
+            G().ui->PostTask([] { G().ui->ShowOverlay("avatar", true); });
+          }
+        });
+        break;
+      case Do::kQuit:
+        AskQuit();
+        break;
+      case Do::kVideoOption:
+      case Do::kSystemOption:
+        ChangeOption(1);
+        break;
+      case Do::kAchievement:
+      case Do::kAward:
+        detail_ = blade.focus;
+        Play(Sound::kBladeOpen);
+        break;
+      default:
+        Play(Sound::kInactiveSelect);
+        break;
+    }
+  }
+
+  void Back() {
+    if (confirm_) {
+      confirm_.reset();
+      Play(Sound::kBack);
+      return;
+    }
+    if (detail_ >= 0) {
+      detail_ = -1;
+      Play(Sound::kBack);
+      return;
+    }
+    Close(Now());
+  }
+
+  // --- Painting -----------------------------------------------------------------
+
+  float S(float v) const { return v * scale_; }
+
+  ImU32 C(int r, int g, int b, float a = 1.0f) const { return Rgba(r, g, b, a * alpha_); }
+
+  void Paint(ImGuiIO& io, double now) {
+    const ImVec2 size = io.DisplaySize;
+    float open = Ease(float((now - opened_at_) / kOpenTime));
+    if (closing_) {
+      open = std::min(open, 1.0f - Ease(float((now - closed_at_) / kCloseTime)));
+    }
+    alpha_ = open;
+    scale_ = std::min(size.x / 1280.0f, size.y / 720.0f) * (0.96f + 0.04f * open);
+    fan_ = open;
+
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(size);
+    ImGui::SetNextWindowFocus();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::Begin("##nacho_guide", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
+                     ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    // The game behind, dimmed.
+    dl->AddRectFilled({0, 0}, size, Rgba(0, 0, 0, 0.55f * alpha_));
+
+    const ImVec2 c = {size.x / 2, size.y / 2};
+    p0_ = {c.x - S(274), c.y - S(155)};
+    p1_ = {c.x + S(274), c.y + S(159)};
+
+    DrawCards(dl);
+    DrawPanel(dl);
+    DrawTopBar(dl);
+    DrawLegend(dl);
+    if (confirm_) {
+      DrawConfirm(dl, c);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+  }
+
+  // The other blades, as cards stacked behind the panel on both sides.
+  void DrawCards(ImDrawList* dl) {
+    card_rects_.clear();
+    const float w = S(39);
+    const float inset = S(8);
+    auto card = [&](int id, int slot, bool left) {
+      const float reach = w * float(slot + 1) * fan_;
+      float x0, x1;
+      if (left) {
+        x0 = p0_.x - reach;
+        x1 = x0 + w + S(10);
+      } else {
+        x1 = p1_.x + reach;
+        x0 = x1 - w - S(10);
+      }
+      const ImVec2 a = {x0, p0_.y + inset};
+      const ImVec2 b = {x1, p1_.y - inset};
+      GradientRect(dl, a, b, C(240, 240, 240), C(208, 208, 210), S(4));
+      dl->AddRect(a, b, C(160, 162, 166), S(4), 0, std::max(1.0f, S(1)));
+      // Visible strip: where the label goes.
+      const float vx0 = left ? x0 : x1 - w;
+      const float vx1 = left ? x0 + w : x1;
+      VerticalText(dl, fonts_.Get(false), S(19), {(vx0 + vx1) / 2, (a.y + b.y) / 2},
+                   C(140, 142, 146), blades_[id].title.c_str());
+      card_rects_.push_back({id, ImVec4(vx0, a.y, vx1, b.y)});
+    };
+    // Farthest first, so the nearest lies on top.
+    for (int id = 0; id < blade_; ++id) {
+      card(id, blade_ - 1 - id, true);
+    }
+    for (int id = kBladeCount - 1; id > blade_; --id) {
+      card(id, id - blade_ - 1, false);
+    }
+  }
+
+  void DrawPanel(ImDrawList* dl) {
+    const float r = S(5);
+    // A soft shadow, then the slate panel.
+    dl->AddRectFilled({p0_.x - S(3), p0_.y - S(1)}, {p1_.x + S(3), p1_.y + S(5)},
+                      C(0, 0, 0, 0.35f), S(8));
+    GradientRect(dl, p0_, p1_, C(86, 100, 116), C(64, 76, 90), r);
+    dl->AddRect(p0_, p1_, C(140, 152, 168), r, 0, std::max(1.0f, S(1.2f)));
+    // The spine: the blade's name, read top to bottom, under a ring.
+    const float spine = S(47);
+    const ImVec2 s0 = {p0_.x + S(1), p0_.y + S(1)};
+    const ImVec2 s1 = {p0_.x + spine, p1_.y - S(1)};
+    GradientRect(dl, s0, s1, C(70, 82, 97), C(54, 65, 78), r, ImDrawFlags_RoundCornersLeft);
+    dl->AddLine({s1.x, s0.y}, {s1.x, s1.y}, C(40, 48, 58), std::max(1.0f, S(1)));
+    const ImVec2 ring = {(s0.x + s1.x) / 2, p0_.y + S(22)};
+    const float turn = float(std::fmod(Now() * 1.6, 6.2831853));
+    dl->PathArcTo(ring, S(10), turn, turn + 5.2f, 28);
+    dl->PathStroke(C(150, 196, 90), 0, S(2.6f));
+    dl->AddCircleFilled({ring.x + S(10) * std::cos(turn), ring.y + S(10) * std::sin(turn)},
+                        S(1.8f), C(190, 230, 120));
+    const float slide_alpha = 1.0f - std::fabs(slide_) * 0.85f;
+    VerticalText(dl, fonts_.Get(false), S(21), {ring.x, (p0_.y + S(44) + p1_.y) / 2},
+                 C(196, 204, 214, slide_alpha), blades_[blade_].title.c_str());
+
+    // The rows (or one achievement), slid in from the side after a flip.
+    const float offset = slide_ * S(46);
+    const ImVec2 list0 = {p0_.x + spine + S(14) + offset, p0_.y + S(14)};
+    const ImVec2 list1 = {p1_.x - S(12) + offset, p1_.y - S(12)};
+    dl->PushClipRect({p0_.x + spine + S(2), p0_.y + S(2)}, {p1_.x - S(2), p1_.y - S(2)}, true);
+    const float content_alpha = alpha_ * slide_alpha;
+    const float saved = alpha_;
+    alpha_ = content_alpha;
+    if (detail_ >= 0) {
+      DrawDetail(dl, list0, list1);
+    } else {
+      DrawRows(dl, list0, list1);
+    }
+    alpha_ = saved;
+    dl->PopClipRect();
+  }
+
+  void DrawRows(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    row_rects_.clear();
+    Blade& blade = blades_[blade_];
+    const float h = S(40);
+    const int count = int(blade.rows.size());
+    // Keep the focus in view.
+    if (blade.focus < blade.first) {
+      blade.first = blade.focus;
+      if (blade.first > 0 && blade.rows[size_t(blade.first - 1)].header) {
+        --blade.first;
+      }
+    }
+    if (blade.focus >= blade.first + kVisibleRows) {
+      blade.first = blade.focus - kVisibleRows + 1;
+    }
+    blade.first = std::clamp(blade.first, 0, std::max(0, count - kVisibleRows));
+
+    // The green bar glides to the focused row.
+    const float target = a.y + (blade.focus - blade.first) * h;
+    if (bar_y_ < 0 || std::fabs(bar_y_ - target) > h * 3) {
+      bar_y_ = target;
+    } else {
+      bar_y_ += (target - bar_y_) * std::min(1.0f, ImGui::GetIO().DeltaTime * 22.0f);
+    }
+    if (count > 0 && !blade.rows[size_t(blade.focus)].header) {
+      const ImVec2 h0 = {a.x - S(5), bar_y_ + S(3)};
+      const ImVec2 h1 = {b.x, bar_y_ + h - S(3)};
+      GradientRect(dl, h0, h1, C(150, 206, 70), C(96, 160, 28), S(3));
+      dl->AddLine({h0.x + S(3), h0.y + S(1.5f)}, {h1.x - S(3), h0.y + S(1.5f)},
+                  C(205, 240, 150, 0.8f), std::max(1.0f, S(1.2f)));
+      dl->AddRect(h0, h1, C(70, 120, 20, 0.8f), S(3), 0, std::max(1.0f, S(1)));
+    }
+
+    for (int i = blade.first; i < std::min(count, blade.first + kVisibleRows); ++i) {
+      const Row& row = blade.rows[size_t(i)];
+      const float y = a.y + (i - blade.first) * h;
+      row_rects_.push_back({i, ImVec4(a.x - S(5), y, b.x, y + h)});
+      const bool focused = i == blade.focus && !row.header;
+      float x = a.x + S(4);
+      if (!row.icon.empty() || row.action == Do::kAchievement || row.action == Do::kAward) {
+        const float isz = S(30);
+        const ImVec2 i0 = {x, y + (h - isz) / 2};
+        if (Texture* icon = Icon(row)) {
+          dl->AddImageRounded(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
+                              row.dim ? C(120, 120, 120) : C(255, 255, 255), S(3));
+        } else {
+          dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f), S(3));
+          const ImVec2 q = fonts_.Measure(true, S(18), "?");
+          dl->AddText(fonts_.Get(true), S(18), {i0.x + (isz - q.x) / 2, i0.y + (isz - q.y) / 2},
+                      C(150, 160, 172), "?");
+        }
+        x += isz + S(10);
+      }
+      const float size = row.header ? S(18) : S(23);
+      ImU32 colour = focused ? C(255, 255, 255) : C(232, 236, 240);
+      if (row.header) {
+        colour = C(170, 182, 196);
+      } else if (row.dim && !focused) {
+        colour = C(150, 160, 172);
+      }
+      const float value_room = row.value.empty()
+                                   ? 0.0f
+                                   : fonts_.Measure(false, S(20), row.value.c_str()).x + S(40);
+      const std::string label =
+          fonts_.Fit(row.header, size, row.label, b.x - x - value_room - S(8));
+      const ImVec2 ts = fonts_.Measure(row.header, size, label.c_str());
+      dl->AddText(fonts_.Get(row.header), size, {x, y + (h - ts.y) / 2}, colour, label.c_str());
+      if (!row.value.empty()) {
+        const ImVec2 vs = fonts_.Measure(false, S(20), row.value.c_str());
+        ImU32 vc = focused ? C(240, 250, 230) : C(206, 214, 224);
+        if (row.header) {
+          vc = C(170, 182, 196);
+        }
+        if (row.action == Do::kVideoOption || row.action == Do::kSystemOption) {
+          // Arrows around a value that left and right change.
+          const float right = b.x - S(26);
+          const float left = right - vs.x;
+          const float cy = y + h / 2;
+          dl->AddTriangleFilled({left - S(15), cy}, {left - S(8), cy - S(5)},
+                                {left - S(8), cy + S(5)}, vc);
+          dl->AddTriangleFilled({right + S(15), cy}, {right + S(8), cy - S(5)},
+                                {right + S(8), cy + S(5)}, vc);
+          dl->AddText(fonts_.Get(false), S(20), {left, y + (h - vs.y) / 2}, vc,
+                      row.value.c_str());
+        } else {
+          dl->AddText(fonts_.Get(false), S(20), {b.x - S(10) - vs.x, y + (h - vs.y) / 2}, vc,
+                      row.value.c_str());
+        }
+      }
+    }
+    // A thin scroll bar when the rows don't fit.
+    if (count > kVisibleRows) {
+      const float track0 = a.y + S(4), track1 = a.y + h * kVisibleRows - S(4);
+      const float x = b.x + S(6);
+      dl->AddLine({x, track0}, {x, track1}, C(40, 48, 58, 0.7f), S(3));
+      const float span = track1 - track0;
+      const float t0 = track0 + span * blade.first / count;
+      const float t1 = track0 + span * std::min(count, blade.first + kVisibleRows) / count;
+      dl->AddLine({x, t0}, {x, t1}, C(200, 210, 222, 0.9f), S(3));
+    }
+  }
+
+  Texture* Icon(const Row& row) {
+    if (row.icon.empty()) {
+      return nullptr;
+    }
+    std::vector<uint8_t> png;
+    auto it = pngs_.find(row.icon);
+    if (it == pngs_.end()) {
+      if (row.action == Do::kAchievement && G().title) {
+        png = AchievementIconPng(*G().title, achievements_[size_t(row.index)].info.image_id);
+      } else if (row.action == Do::kAward) {
+        png = awards_[size_t(row.index)]->icon;
+      }
+      it = pngs_.emplace(row.icon, std::move(png)).first;
+    }
+    return icons_.Get(row.icon, it->second);
+  }
+
+  // One achievement or award, large.
+  void DrawDetail(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    const Blade& blade = blades_[blade_];
+    const Row& row = blade.rows[size_t(detail_)];
+    const float isz = S(96);
+    const ImVec2 i0 = {a.x + S(6), a.y + S(10)};
+    if (Texture* icon = Icon(row)) {
+      dl->AddImageRounded(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
+                          row.dim ? C(130, 130, 130) : C(255, 255, 255), S(6));
+    } else {
+      dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f), S(6));
+    }
+    dl->AddRect(i0, {i0.x + isz, i0.y + isz}, C(140, 152, 168), S(6), 0, std::max(1.0f, S(1)));
+    const float x = i0.x + isz + S(18);
+    const float room = b.x - x - S(8);
+    std::string name = row.label;
+    std::string value, description, when;
+    if (row.action == Do::kAchievement) {
+      const AchievementView& view = achievements_[size_t(row.index)];
+      value = std::format("{}G", view.info.gamerscore);
+      if (Secret(view)) {
+        description = T("Keep playing to unlock this achievement.");
+      } else {
+        description = view.unlocked ? view.info.description : view.info.unachieved_description;
+      }
+      when = view.unlocked ? (view.unlock_time ? Tf("Unlocked on {}", FormatDate(view.unlock_time))
+                                               : std::string(T("Unlocked")))
+                           : std::string(T("Locked"));
+    } else {
+      const bool owned = dcc::avatar_awards::IsOwned(awards_[size_t(row.index)]->award);
+      value = T("Avatar awards");
+      description = T("Award an avatar item to the player.");
+      when = owned ? T("Awarded") : T("Not awarded");
+    }
+    float y = i0.y;
+    const std::string fitted = fonts_.Fit(true, S(24), name, room);
+    dl->AddText(fonts_.Get(true), S(24), {x, y}, C(255, 255, 255), fitted.c_str());
+    y += fonts_.Measure(true, S(24), fitted.c_str()).y + S(4);
+    dl->AddText(fonts_.Get(false), S(20), {x, y}, C(150, 206, 70), value.c_str());
+    y += fonts_.Measure(false, S(20), value.c_str()).y + S(6);
+    dl->AddText(fonts_.Get(false), S(19), {x, y}, row.dim ? C(170, 182, 196) : C(220, 226, 232),
+                when.c_str());
+    // The description under the picture, wrapped.
+    const float dy = i0.y + isz + S(18);
+    dl->AddText(fonts_.Get(false), S(21), {a.x + S(6), dy}, C(232, 236, 240),
+                description.c_str(), nullptr, b.x - a.x - S(16));
+  }
+
+  // Above the panel: the controller, the player's picture, the clock.
+  void DrawTopBar(ImDrawList* dl) {
+    const float y = p0_.y - S(21);
+    // Player 1's ring: four quarters, the first lit.
+    const ImVec2 ring = {p0_.x + S(20), y};
+    for (int q = 0; q < 4; ++q) {
+      const float a0 = -3.14159f + q * 1.5708f + 0.18f;
+      dl->PathArcTo(ring, S(9), a0, a0 + 1.2f, 10);
+      dl->PathStroke(q == 0 ? C(150, 220, 70) : C(120, 130, 142, 0.7f), 0, S(3));
+    }
+    dl->AddCircleFilled(ring, S(4.5f), C(205, 212, 222));
+    // The picture of the player's avatar, or a silhouette.
+    const ImVec2 pic0 = {(p0_.x + p1_.x) / 2 - S(23), p0_.y - S(57)};
+    const ImVec2 pic1 = {pic0.x + S(46), pic0.y + S(48)};
+    dl->AddRectFilled({pic0.x - S(2), pic0.y - S(2)}, {pic1.x + S(2), pic1.y + S(2)},
+                      C(20, 24, 30, 0.6f), S(4));
+    if (picture_ && picture_->ready()) {
+      // The picture shows the whole avatar: keep its head and shoulders, as a
+      // gamer picture does.
+      GradientRect(dl, pic0, pic1, C(120, 160, 200), C(70, 100, 140), S(3));
+      const float w = float(picture_->width()), h = float(std::max(1, picture_->height()));
+      const float u0 = 0.2f, u1 = 0.8f;
+      const float v1 = std::min(1.0f, (u1 - u0) * w * (48.0f / 46.0f) / h);
+      dl->AddImageRounded(picture_->ref(), pic0, pic1, {u0, 0.0f}, {u1, v1}, C(255, 255, 255),
+                          S(3));
+    } else {
+      GradientRect(dl, pic0, pic1, C(110, 122, 138), C(80, 92, 108), S(3));
+      dl->AddCircleFilled({(pic0.x + pic1.x) / 2, pic0.y + S(18)}, S(9), C(200, 208, 218));
+      dl->AddCircleFilled({(pic0.x + pic1.x) / 2, pic1.y + S(8)}, S(17), C(200, 208, 218));
+    }
+    const std::string clock = Clock();
+    const ImVec2 ts = fonts_.Measure(false, S(20), clock.c_str());
+    dl->AddText(fonts_.Get(false), S(20), {p1_.x - ts.x - S(2), y - ts.y / 2}, C(236, 240, 246),
+                clock.c_str());
+  }
+
+  // Below the panel: what the buttons do.
+  void DrawLegend(ImDrawList* dl) {
+    const float y = p1_.y + S(21);
+    float x = p0_.x + S(14);
+    auto hint = [&](char letter, const char* text) {
+      const float r = S(10.5f);
+      ButtonGlyph(dl, fonts_, {x + r, y}, r, letter, alpha_);
+      x += r * 2 + S(5);
+      const ImVec2 ts = fonts_.Measure(false, S(21), text);
+      const ImVec2 at = {x, std::floor(y - ts.y / 2)};
+      dl->AddText(fonts_.Get(false), S(21), {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.6f), text);
+      dl->AddText(fonts_.Get(false), S(21), at, C(236, 238, 242), text);
+      x += ts.x + S(22);
+    };
+    if (confirm_) {
+      hint('A', T("Select"));
+      hint('B', T("Back"));
+      return;
+    }
+    if (detail_ < 0) {
+      hint('A', FocusedOption() ? T("Change") : T("Select"));
+    }
+    hint('B', T("Back"));
+    if (detail_ < 0) {
+      // As the console's guide had Y for its dashboard, Y leaves the game.
+      hint('Y', T("Quit game"));
+    }
+  }
+
+  // "Quit the game?", over the panel.
+  void DrawConfirm(ImDrawList* dl, ImVec2 c) {
+    dl->AddRectFilled(p0_, p1_, C(0, 0, 0, 0.45f), S(5));
+    const ImVec2 a = {c.x - S(220), c.y - S(92)};
+    const ImVec2 b = {c.x + S(220), c.y + S(96)};
+    dl->AddRectFilled({a.x - S(3), a.y - S(1)}, {b.x + S(3), b.y + S(5)}, C(0, 0, 0, 0.4f), S(8));
+    GradientRect(dl, a, b, C(92, 106, 122), C(66, 78, 92), S(5));
+    dl->AddRect(a, b, C(150, 162, 178), S(5), 0, std::max(1.0f, S(1.2f)));
+    float y = a.y + S(14);
+    const char* title = T("Quit Doritos Crash Course?");
+    dl->AddText(fonts_.Get(true), S(23), {a.x + S(18), y}, C(255, 255, 255), title);
+    y += S(32);
+    dl->AddText(fonts_.Get(false), S(19), {a.x + S(18), y}, C(206, 214, 224),
+                T("The progress is saved after every race."), nullptr, b.x - a.x - S(36));
+    y += S(38);
+    const char* options[2] = {T("Quit"), T("Cancel")};
+    for (int i = 0; i < 2; ++i) {
+      const ImVec2 r0 = {a.x + S(12), y + i * S(38)};
+      const ImVec2 r1 = {b.x - S(12), r0.y + S(34)};
+      confirm_rects_[size_t(i)] = ImVec4(r0.x, r0.y, r1.x, r1.y);
+      if (confirm_->focus == i) {
+        GradientRect(dl, r0, r1, C(150, 206, 70), C(96, 160, 28), S(3));
+        dl->AddRect(r0, r1, C(70, 120, 20, 0.8f), S(3), 0, std::max(1.0f, S(1)));
+      }
+      const ImVec2 ts = fonts_.Measure(false, S(22), options[i]);
+      dl->AddText(fonts_.Get(false), S(22), {r0.x + S(10), r0.y + (S(34) - ts.y) / 2},
+                  C(255, 255, 255), options[i]);
+    }
+  }
+
+  struct Confirm {
+    int focus = 1;  // "Cancel" first, a stray A press doesn't quit
+  };
+
+  Fonts fonts_;
+  std::array<Blade, kBladeCount> blades_;
+  std::vector<AchievementView> achievements_;
+  std::vector<const dcc::avatar_awards::Award*> awards_;
+  std::map<std::string, std::vector<uint8_t>> pngs_;
+  IconCache icons_;
+  std::unique_ptr<Texture> picture_;
+  std::string gamertag_;
+  std::optional<Confirm> confirm_;
+  std::array<ImVec4, 2> confirm_rects_{};
+  std::vector<std::pair<int, ImVec4>> card_rects_;
+  std::vector<std::pair<int, ImVec4>> row_rects_;
+  std::function<void()> after_close_;
+
+  int blade_ = kHome;
+  int detail_ = -1;
+  bool start_ = false;
+  bool closing_ = false;
+  double opened_at_ = 0, closed_at_ = 0;
+  float slide_ = 0.0f;
+  float bar_y_ = -1.0f;
+  float alpha_ = 1.0f, scale_ = 1.0f, fan_ = 1.0f;
+  ImVec2 p0_{}, p1_{};
+  uint16_t pad_buttons_ = 0xFFFF, nav_held_ = 0;
+  double nav_repeat_at_ = 0;
+  double key_pressed_at_ = -1.0;
+};
+
+// --- The achievement pop-up ----------------------------------------------------------
+
+class Toast final : public rex::ui::DialogBase {
+ public:
+  explicit Toast(const Fonts& fonts) : fonts_(fonts) {}
+
+  void Push(const rex::Achievement& achievement) {
+    std::lock_guard lock(mutex_);
+    queue_.push_back(achievement);
+  }
+
+  bool NeedsContinuousPaint() const override {
+    std::lock_guard lock(mutex_);
+    return !queue_.empty() || showing_;
+  }
+
+  bool Draw(ImGuiIO& io) override {
+    WatchGuide();
+    const double now = Now();
+    if (!showing_) {
+      std::lock_guard lock(mutex_);
+      if (queue_.empty()) {
+        return true;
+      }
+      current_ = queue_.front();
+      queue_.pop_front();
+      showing_ = true;
+      started_ = now;
+      icon_.reset();
+      if (G().title) {
+        const std::vector<uint8_t> png = AchievementIconPng(*G().title, current_.image_id);
+        int w = 0, h = 0;
+        std::vector<uint8_t> rgba;
+        if (!png.empty() && dcc::ui::DecodePng(png.data(), png.size(), &w, &h, &rgba)) {
+          icon_ = std::make_unique<Texture>();
+          icon_->Set(w, h, rgba.data());
+        }
+      }
+      portuguese = G().title && dcc::ui::UsePortuguese(uint32_t(G().title->GetUserLanguage()));
+      Play(Sound::kNotify);
+    }
+    const float t = float(now - started_);
+    if (t >= kTotal) {
+      showing_ = false;
+      icon_.reset();
+      return true;
+    }
+    Paint(ImGui::GetForegroundDrawList(), io.DisplaySize, t);
+    return true;
+  }
+
+ private:
+  static constexpr float kGrow = 0.25f, kUnroll = 0.35f, kHold = 4.6f, kRollUp = 0.3f,
+                         kShrink = 0.22f;
+  static constexpr float kTotal = kGrow + kUnroll + kHold + kRollUp + kShrink;
+
+  // The guide was hidden from outside when a frame went by without it: tell
+  // the game the system UI is down.
+  void WatchGuide() {
+    if (G().told_game.load() && ImGui::GetFrameCount() - G().guide_frame > 2) {
+      TellGame(false);
+    }
+  }
+
+  void Paint(ImDrawList* dl, ImVec2 size, float t) {
+    const float s = std::min(size.x / 1280.0f, size.y / 720.0f);
+    // Circle size, bar length and text opacity over time.
+    float circle = 1.0f, unroll = 1.0f, text = 1.0f;
+    const float hold_end = kGrow + kUnroll + kHold;
+    if (t < kGrow) {
+      const float k = t / kGrow;
+      circle = 1.0f + 0.25f * std::sin(k * 3.14159f) * (1.0f - k) + (Ease(k) - 1.0f);
+      unroll = 0.0f;
+      text = 0.0f;
+    } else if (t < kGrow + kUnroll) {
+      unroll = Ease((t - kGrow) / kUnroll);
+      text = std::clamp((t - kGrow - kUnroll * 0.5f) / (kUnroll * 0.5f), 0.0f, 1.0f);
+    } else if (t >= hold_end && t < hold_end + kRollUp) {
+      const float k = (t - hold_end) / kRollUp;
+      unroll = 1.0f - Ease(k);
+      text = std::clamp(1.0f - k * 2.0f, 0.0f, 1.0f);
+    } else if (t >= hold_end + kRollUp) {
+      const float k = (t - hold_end - kRollUp) / kShrink;
+      circle = 1.0f - Ease(k);
+      unroll = 0.0f;
+      text = 0.0f;
+    }
+    const float h = 64 * s;
+    const float d = h * circle;
+    const float full = 440 * s;
+    const float width = h + (full - h) * unroll;
+    const ImVec2 c = {size.x / 2, size.y - 80 * s};
+    const ImVec2 a = {c.x - width / 2, c.y - h / 2};
+    const ImVec2 b = {c.x + width / 2, c.y + h / 2};
+    const ImVec2 dc = {a.x + h / 2, c.y};
+    if (unroll > 0.0f) {
+      dl->AddRectFilled({a.x, a.y + 3 * s}, {b.x + 2 * s, b.y + 4 * s}, Rgba(0, 0, 0, 0.35f),
+                        h / 2);
+      GradientRect(dl, a, b, Rgba(74, 76, 80, 0.94f), Rgba(22, 23, 26, 0.94f), h / 2);
+      // A faint gloss over the top half.
+      dl->AddRectFilledMultiColor({a.x + h * 0.6f, a.y + 3 * s}, {b.x - h * 0.5f, c.y},
+                                  Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.08f),
+                                  Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
+      dl->AddRect(a, b, Rgba(140, 142, 148, 0.9f), h / 2, 0, std::max(1.0f, 1.2f * s));
+    }
+    if (d > 1.0f) {
+      // The disc: a green ring holding the achievement's picture.
+      dl->AddCircleFilled(dc, d / 2, Rgba(46, 104, 14, 1.0f), 48);
+      dl->AddCircleFilled(dc, d / 2 - 2 * s, Rgba(120, 190, 46, 1.0f), 48);
+      const float inner = d / 2 - 6 * s;
+      if (inner > 2.0f) {
+        if (icon_ && icon_->ready()) {
+          dl->AddImageRounded(icon_->ref(), {dc.x - inner * 0.72f, dc.y - inner * 0.72f},
+                              {dc.x + inner * 0.72f, dc.y + inner * 0.72f}, {0, 0}, {1, 1},
+                              IM_COL32_WHITE, inner * 0.25f);
+        } else {
+          const ImVec2 ts = fonts_.Measure(true, inner, "G");
+          dl->AddText(fonts_.Get(true), inner, {dc.x - ts.x / 2, dc.y - ts.y / 2},
+                      IM_COL32_WHITE, "G");
+        }
+      }
+    }
+    if (text > 0.0f) {
+      const float x = a.x + h + 12 * s;
+      const float room = b.x - x - h / 2;
+      dl->PushClipRect({x, a.y}, {b.x - 8 * s, b.y}, true);
+      const char* title = T("Achievement unlocked");
+      dl->AddText(fonts_.Get(false), 17 * s, {x, a.y + 9 * s}, Rgba(200, 204, 210, text), title);
+      const std::string line = fonts_.Fit(
+          true, 21 * s, std::format("{}G - {}", current_.gamerscore, current_.label), room);
+      dl->AddText(fonts_.Get(true), 21 * s, {x, a.y + 31 * s}, Rgba(255, 255, 255, text),
+                  line.c_str());
+      dl->PopClipRect();
+    }
+  }
+
+  Fonts fonts_;
+  mutable std::mutex mutex_;
+  std::deque<rex::Achievement> queue_;
+  rex::Achievement current_;
+  bool showing_ = false;
+  double started_ = 0;
+  std::unique_ptr<Texture> icon_;
+};
+
+// --- Registration ------------------------------------------------------------------
+
+// The F1 key (ui.bind.guide): the overlay never shows, it opens or closes the
+// guide with its animation.
+class GuideKey final : public rex::ui::DialogBase {
+ public:
+  bool Draw(ImGuiIO&) override { return false; }
+  bool OnToggle() override {
+    if (dcc::pad::OnScreen(dcc::pad::Screen::kGuide)) {
+      G().close_requested = true;
+    } else {
+      Open(false);
+    }
+    return true;
+  }
+};
+
+std::unique_ptr<rex::ui::IDialog> MakeKey(rex::ui::IUISystem&) {
+  return std::make_unique<GuideKey>();
+}
+
+std::unique_ptr<rex::ui::IDialog> MakeGuide(rex::ui::IUISystem& ui) {
+  return std::make_unique<Guide>(dcc::ui::LoadFonts(ui.GetFonts()));
+}
+
+constexpr rex::ui::OverlayConfig kOverlays[] = {
+    {"guide", {rex::VirtualKey::kF1}, MakeKey},
+    {"guide_menu", {rex::VirtualKey::kNone}, MakeGuide},
+};
+
+}  // namespace
+
+void Register(rex::ui::IUISystem& ui, std::function<void()> quit) {
+  Shared& g = G();
+  g.ui = &ui;
+  g.quit = std::move(quit);
+  g.settings = std::make_unique<GuideSettings>();
+  if (auto registered = REX_SETTINGS().Register(*g.settings); !registered) {
+    REXLOG_WARN("Guide: settings not registered, {}", registered.error().message);
+  }
+  dcc::sounds::SetEnabled(g.settings->sounds.Get());
+  if (auto added = ui.AddOverlays(kOverlays); !added) {
+    REXLOG_WARN("Guide: overlay not added ({})", added.error().message);
+  }
+  // The Guide button opens it; once open, the guide reads the button itself.
+  dcc::pad::OnPress(rex::hid::kPadGuide, [] {
+    if (!dcc::pad::OnScreen(dcc::pad::Screen::kGuide)) {
+      Open(false);
+    }
+  });
+}
+
+void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio) {
+  Shared& g = G();
+  g.title = &title;
+  dcc::sounds::Init(audio);
+  if (!g.ui) {
+    return;
+  }
+  // The pop-ups replace ReXGlue's achievement toast, which is moved out of
+  // sight (its gap from the screen's edge is only used by the toast).
+  g.ui->PostTask([] {
+    Shared& g = G();
+    g.ui->GetStyle().metrics.toast_padding = -100000.0f;
+    auto toast = std::make_unique<Toast>(dcc::ui::LoadFonts(g.ui->GetFonts()));
+    g.toast = toast.get();
+    g.ui->AddDialog(std::move(toast));
+  });
+  g.unlock_listener = title.GetAchievementManager().RegisterNotificationCallback(
+      [](const rex::xam::AchievementEvent& event) {
+        Shared& g = G();
+        if (g.toast) {
+          g.toast->Push(event.achievement);
+        }
+      });
+}
+
+void Detach() {
+  Shared& g = G();
+  g.unlock_listener = {};
+  g.toast = nullptr;
+  dcc::sounds::Shutdown();
+  g.title = nullptr;
+}
+
+bool Open(bool achievements) {
+  Shared& g = G();
+  if (!g.ui || !g.title || dcc::pad::OnScreen(dcc::pad::Screen::kAvatarEditor)) {
+    return false;
+  }
+  g.want_achievements = achievements;
+  g.ui->PostTask([] { G().ui->ShowOverlay("guide_menu", true); });
+  return true;
+}
+
+}  // namespace dcc::guide

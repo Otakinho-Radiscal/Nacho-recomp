@@ -283,3 +283,42 @@ perdia a corrida.
 - Teste no container: os dois prêmios dados pelo `sub_82263E10` do jogo ficaram no perfil, apareceram no editor
   com miniatura, o chapéu e o helicóptero renderizaram no avatar, e na fase o avatar do jogo usou o chapéu. Um
   tempo gravado em 109 com `sub_8297BA18` deu o chapéu em alguns segundos.
+
+## O guia do port (2026-12-07)
+
+- **Botão Guide**: o ReXGlue esconde o Guide (0x0400) do jogo com `hid.guide_button = false`. O port liga a opção
+  na camada do título e tira o bit de volta nas leituras do jogo (`XInputGetState`/`Ex`, `src/ui/game_pad.cpp`),
+  então só o port vê o botão, como no console. O guia e o editor leem o controle do jogador 1 nas próprias
+  leituras do jogo, que continuam com o guia aberto (visto nos menus). Se o jogo parar de ler com uma dessas telas
+  aberta, uma thread do port lê no lugar (`IInputSystem::GetState(0)`). Essa thread só começa depois que o jogo é
+  lançado: uma leitura segura o input enquanto espera a thread da UI (o driver SDL bombeia os eventos lá), e a
+  tela "Quem vai jogar?" lê o controle pela thread da UI. No primeiro build a thread começava no `OnInit`, e as
+  duas leituras se travaram na tela de perfis.
+- **XN_SYS_UI** (notificação 0x00000009): o port manda `1` quando o guia abre e `0` quando fecha
+  (`TitleRuntime::GetNotificationBroadcaster()`), como o XAM faz com o guia do console; o jogo decide se pausa.
+  Se o guia some sem fechar (overlay escondido por fora), o aviso de conquista percebe que passou um frame sem o
+  guia e manda o `0`.
+- **F1**: o overlay `guide` (tecla `ui.bind.guide`) nunca aparece; o `OnToggle` dele abre ou fecha o guia de
+  verdade (`guide_menu`, sem tecla) com a animação. Assim o F1 não esconde o guia de uma vez sem o `XN_SYS_UI 0`.
+- **Conquistas**: a lista vem do `IAchievementManager` (estado com `IsUnlocked`/`GetUnlockTime`, porque o
+  `unlocked` da lista não é atualizado). As figuras vêm do XDBF do jogo: a seção `58410A71` do módulo
+  (`ILoadedModule::GetSection`), aberta com `IFileSystemFactory::OpenXDBF`, entrada `kImage` com o `image_id`
+  (PNG 64x64). O aviso de conquista usa `RegisterNotificationCallback`; o toast do SDK fica fora da tela
+  (`Style::metrics.toast_padding` só é usado por ele).
+- **Sons**: o pacote `$SystemUpdate/su20076000_00000000` (PIRS, tipo 0xB0000, "System Update") tem os arquivos
+  da flash. O `$flash_xam.xex` e o `$flash_hud.xex` são XEX2 retail com LZX; na imagem (base 0x82000000) há
+  pacotes de recurso XUIZ: `"XUIZ"`, tamanho do diretório em +0x10 (u32), quantidade em +0x14 (u16), entradas
+  `{tamanho u32, offset u32, tamanho do nome u8, nome}` a partir de +0x16, dados em +0x16 + diretório.
+  - xam: `HUD_open`/`HUD_close` no pacote em 0x5F4480; `btn_Focus`, `btn_Select`, `btn_Back`,
+    `btn_InactiveFocus`, `btn_InactiveSelect`, `tab_Switch` em 0x5BD980; `NotifyPopup` (o "pop" da conquista)
+    em 0x5B3D80.
+  - hud: `BladeOpen` e `BladeSwitch_1` a `_4` em 0x20000.
+  - Os `.xma` são RIFF com XMA1 (formato 0x165), mono, 44,1 kHz. `tools/prepare_sounds.py` decodifica com PyAV ou
+    ffmpeg para WAV; o port lê os WAV, reamostra para 48 kHz e mistura num stream próprio do `IAudioSystem`
+    (o jogo já tem os dele), aberto só enquanto toca.
+- Teste no container (Xvfb, teclado): o guia abre pelo F1 e pelo Guide (via `hid.keybind_guide`), troca de
+  lâmina, mostra as conquistas com as figuras do XDBF e o detalhe, muda configurações, pede confirmação para
+  sair, e o aviso de conquista aparece por cima. O jogo continuou desenhando e lendo o controle com o `XN_SYS_UI`
+  ligado. Não deu
+  para testar um controle de verdade (o teclado como controle fica neutro com o overlay aberto) nem se o jogo
+  pausa numa corrida.
