@@ -110,13 +110,15 @@ It loads the Visual Studio developer shell, puts Clang on the PATH and removes M
 ### 2. Build the ReXGlue SDK (once)
 
 ```powershell
-git clone --recursive --branch v0.13.0 https://github.com/rexglue/rexglue-sdk.git
-cd rexglue-sdk
-git apply ..\patches\rexglue-sdk\0001-xam-profile-name-and-xuid-settings.patch ..\patches\rexglue-sdk\0002-xam-content-copy-root-name.patch
-cmake --preset win-amd64
-cmake --build out/build/win-amd64 --target install
-cd ..
+.\tools\build_sdk.ps1
 ```
+
+It downloads ReXGlue v0.13.0 into `rexglue-sdk\` (that release only, without its history), applies the patches in
+`patches\rexglue-sdk\` and builds only what the port needs: the Release configuration, without the SDK's unit
+tests, the Tracy profiler or the `.pdb` debug files. To debug or profile the port, `.\tools\build_sdk.ps1 -Full`
+also builds Debug and RelWithDebInfo, with Tracy and the `.pdb` files; it takes about three times as long and is
+about ten times bigger. `-Prune` deletes the SDK's build folder once it is installed (the port uses
+`rexglue-sdk\out\install`), so the next SDK build starts over.
 
 The first patch lets the game see the gamertag and XUID of the profile you pick (ReXGlue has one fixed "User"
 profile). The second fixes saving with the title update: ReXGlue read the save's name after the game had
@@ -243,12 +245,13 @@ nacho-recomp/
 ├── patches/rexglue-sdk/    SDK patches (profiles, save names)
 ├── thirdparty/mspack/      libmspack (LZX decoder)
 ├── thirdparty/stb/         stb_image (PNG decoder, for achievement and award pictures)
-├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py
+├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py, build_sdk.ps1
 ├── re/                     RTTI class map, import list, Ghidra script
 ├── docs/                   reverse engineering notes (pt-BR)
 ├── dcc_manifest.toml       codegen settings for the original game (one manual jump table)
 ├── dcc_tu_manifest.toml    codegen settings for the title update
-└── dev-shell.ps1           Windows build shell
+├── dev-shell.ps1           Windows build shell
+└── .github/workflows/      sdk.yml: builds the patched SDK on GitHub and packs it as a zip
 ```
 
 `assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
@@ -267,6 +270,7 @@ only and ignored by git.
 | `tools/prepare_sounds.py` | Takes the guide's sounds out of the system update into `sounds/` |
 | `tools/import_profile.py` | Turns an Xbox 360 profile into a profile here (XUID, avatar, achievements) |
 | `tools/apply_title_update.py <TU package>` | Applies the title update to `default.xex` for recompiling (`--revert` undoes it) |
+| `tools/build_sdk.ps1 [-Full] [-Prune]` | Downloads, patches and builds the ReXGlue SDK (lean by default) |
 | `re/ghidra_apply_rtti_names.py` | Names virtual functions in Ghidra from the RTTI map |
 
 ## Roadmap
@@ -281,7 +285,7 @@ only and ignored by git.
   screen and pop-ups to match
 - [x] Avatar award pop-ups in the guide's style
 - [ ] Gamer pictures on the "Who's playing?" screen
-- [ ] One setup tool for the avatar, sound and title update files
+- [ ] A launcher that prepares the game files, builds the port and starts it, with a lean build for weaker PCs
 - [ ] Local leaderboards with the best times
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
