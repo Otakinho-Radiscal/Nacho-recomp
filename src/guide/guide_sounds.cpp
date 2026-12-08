@@ -249,6 +249,7 @@ void Init(rex::apu::IAudioSystem& audio) {
     return;
   }
   player.audio = &audio;
+  player.stop = false;
   player.loader = std::thread([&player] { Load(player); });
   player.thread = std::thread([&player] { Run(player); });
 }

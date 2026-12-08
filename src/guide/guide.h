@@ -37,7 +37,11 @@ void Register(rex::ui::IUISystem& ui, std::function<void()> quit);
 // Once the title is loaded: its achievements, the pop-ups and the sounds.
 void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio);
 
-// Before the app shuts down.
+// Before the game is unloaded (it exited, or is started again): lets go of
+// its achievements.
+void Release();
+
+// Before the app stops the game for good: Release, and the sounds stop.
 void Detach();
 
 // Opens the guide, on the achievements when |achievements|. Any thread.

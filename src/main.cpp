@@ -166,15 +166,24 @@ class DccApp : public rex::app::TitleApp {
       REXLOG_DEBUG("Guide: hid.guide_button keeps its value, {}", set.error().message);
     }
     dcc::guide::Register(GetUI(), [this] { RequestShutdown(); });
+    // The guide shows the controller's battery.
+    dcc::pad::SetInput(&GetInput());
     // The game's "Achievements" button opens the guide's achievements.
     dcc::SetXamUISystem(GetUI());
     return rex::Ok();
   }
 
-  void OnShutdown() override {
+  // The guide lets go of the game before TitleApp::OnStop unloads it (its
+  // achievement listener would run on a manager that is gone).
+  void OnStop() override {
     dcc::guide::Detach();
-    dcc::pad::Stop();
-    TitleApp::OnShutdown();
+    TitleApp::OnStop();
+  }
+
+  // The game exited by itself: it is unloaded before it starts again.
+  void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    dcc::guide::Release();
+    TitleApp::OnTitleExit(reason);
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
@@ -209,9 +218,6 @@ class DccApp : public rex::app::TitleApp {
     }
     // The guide's achievements, pop-ups and sounds.
     dcc::guide::Attach(title, GetAudio());
-    // Player 1's controller for the port's screens, should the game stop
-    // reading it while one is up.
-    dcc::pad::Start(GetInput());
     return rex::Ok();
   }
 };

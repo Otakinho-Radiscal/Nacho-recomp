@@ -508,6 +508,10 @@ enum class Do {
   kAward,
 };
 
+// The little white pictures at the right of a row, as the guide had for its
+// friends, messages and the disc tray.
+enum class Pictogram { kNone, kPlay, kTrophy, kShirt, kPerson, kGear, kPower };
+
 struct Row {
   std::string label;
   std::string value;
@@ -516,7 +520,64 @@ struct Row {
   bool header = false;      // a title, not focusable
   bool dim = false;         // locked, not awarded
   std::string icon;         // key of a picture in the icon cache
+  Pictogram pictogram = Pictogram::kNone;
 };
+
+// Draws a pictogram |size| tall around |c|.
+void DrawPictogram(ImDrawList* dl, Pictogram kind, ImVec2 c, float size, ImU32 ink) {
+  const float u = size;
+  switch (kind) {
+    case Pictogram::kPlay:
+      dl->AddTriangleFilled({c.x - 0.28f * u, c.y - 0.36f * u}, {c.x + 0.36f * u, c.y},
+                            {c.x - 0.28f * u, c.y + 0.36f * u}, ink);
+      break;
+    case Pictogram::kTrophy:
+      dl->AddRectFilled({c.x - 0.32f * u, c.y - 0.44f * u}, {c.x + 0.32f * u, c.y - 0.02f * u}, ink,
+                        0.3f * u, ImDrawFlags_RoundCornersBottom);
+      dl->AddCircle({c.x - 0.36f * u, c.y - 0.26f * u}, 0.13f * u, ink, 12, 0.08f * u);
+      dl->AddCircle({c.x + 0.36f * u, c.y - 0.26f * u}, 0.13f * u, ink, 12, 0.08f * u);
+      dl->AddRectFilled({c.x - 0.07f * u, c.y - 0.04f * u}, {c.x + 0.07f * u, c.y + 0.24f * u}, ink);
+      dl->AddRectFilled({c.x - 0.26f * u, c.y + 0.24f * u}, {c.x + 0.26f * u, c.y + 0.38f * u}, ink,
+                        0.04f * u);
+      break;
+    case Pictogram::kShirt:
+      // The body, the shoulders and each sleeve (the shirt isn't convex).
+      dl->AddRectFilled({c.x - 0.26f * u, c.y - 0.33f * u}, {c.x + 0.26f * u, c.y + 0.40f * u}, ink);
+      dl->AddQuadFilled({c.x - 0.14f * u, c.y - 0.40f * u}, {c.x - 0.48f * u, c.y - 0.22f * u},
+                        {c.x - 0.36f * u, c.y + 0.00f * u}, {c.x - 0.20f * u, c.y - 0.10f * u},
+                        ink);
+      dl->AddQuadFilled({c.x + 0.14f * u, c.y - 0.40f * u}, {c.x + 0.20f * u, c.y - 0.10f * u},
+                        {c.x + 0.36f * u, c.y + 0.00f * u}, {c.x + 0.48f * u, c.y - 0.22f * u},
+                        ink);
+      dl->AddRectFilled({c.x - 0.14f * u, c.y - 0.40f * u}, {c.x + 0.14f * u, c.y - 0.30f * u}, ink);
+      break;
+    case Pictogram::kPerson:
+      dl->AddCircleFilled({c.x, c.y - 0.2f * u}, 0.18f * u, ink, 20);
+      dl->PathArcTo({c.x, c.y + 0.42f * u}, 0.38f * u, 3.14159f, 6.28318f, 20);
+      dl->PathFillConvex(ink);
+      break;
+    case Pictogram::kGear:
+      for (int i = 0; i < 8; ++i) {
+        const float a = float(i) * 0.785398f;
+        const float ca = std::cos(a), sa = std::sin(a);
+        auto at = [&](float along, float across) {
+          return ImVec2{c.x + ca * along - sa * across, c.y + sa * along + ca * across};
+        };
+        dl->AddQuadFilled(at(0.26f * u, -0.08f * u), at(0.44f * u, -0.06f * u),
+                          at(0.44f * u, 0.06f * u), at(0.26f * u, 0.08f * u), ink);
+      }
+      dl->AddCircle(c, 0.24f * u, ink, 24, 0.14f * u);
+      break;
+    case Pictogram::kPower:
+      dl->PathArcTo(c, 0.32f * u, -1.5708f + 0.7f, 4.7124f - 0.7f, 24);
+      dl->PathStroke(ink, 0, 0.11f * u);
+      dl->AddLine({c.x, c.y - 0.46f * u}, {c.x, c.y - 0.06f * u}, ink, 0.11f * u);
+      break;
+    default:
+      break;
+  }
+}
+
 
 struct Blade {
   std::string title;
@@ -679,18 +740,22 @@ class Guide final : public rex::ui::DialogBase {
         for (const auto* award : awards_) {
           awarded += dcc::avatar_awards::IsOwned(award->award);
         }
-        rows.push_back({T("Resume game"), "", Do::kResume});
-        rows.push_back({T("Achievements"),
-                        achievements_.empty() ? "" : std::format("{}/{}", unlocked,
-                                                                 achievements_.size()),
-                        Do::kShowAchievements});
+        auto add = [&](std::string label, std::string value, Do action, Pictogram pictogram) {
+          Row row{std::move(label), std::move(value), action};
+          row.pictogram = pictogram;
+          rows.push_back(std::move(row));
+        };
+        add(T("Resume game"), "", Do::kResume, Pictogram::kPlay);
+        add(T("Achievements"),
+            achievements_.empty() ? "" : std::format("{}/{}", unlocked, achievements_.size()),
+            Do::kShowAchievements, Pictogram::kTrophy);
         if (!awards_.empty()) {
-          rows.push_back({T("Avatar awards"), std::format("{}/{}", awarded, awards_.size()),
-                          Do::kShowAwards});
+          add(T("Avatar awards"), std::format("{}/{}", awarded, awards_.size()), Do::kShowAwards,
+              Pictogram::kShirt);
         }
-        rows.push_back({T("Avatar editor"), "", Do::kAvatarEditor});
-        rows.push_back({T("Settings"), "", Do::kShowSettings});
-        rows.push_back({T("Quit game"), "", Do::kQuit});
+        add(T("Avatar editor"), "", Do::kAvatarEditor, Pictogram::kPerson);
+        add(T("Settings"), "", Do::kShowSettings, Pictogram::kGear);
+        add(T("Quit game"), "", Do::kQuit, Pictogram::kPower);
         break;
       }
       case kAchievementsBlade: {
@@ -1207,7 +1272,7 @@ class Guide final : public rex::ui::DialogBase {
                      ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // The game behind, dimmed.
-    dl->AddRectFilled({0, 0}, size, Rgba(0, 0, 0, 0.55f * alpha_));
+    dl->AddRectFilled({0, 0}, size, Rgba(0, 0, 0, 0.68f * alpha_));
 
     const ImVec2 c = {size.x / 2, size.y / 2};
     p0_ = {c.x - S(274), c.y - S(155)};
@@ -1225,30 +1290,56 @@ class Guide final : public rex::ui::DialogBase {
   }
 
   // The other blades, as cards stacked behind the panel on both sides.
+  // The other blades, as pages fanned out behind the panel on both sides:
+  // each one further back is a little shorter, its outer edge bows out, its
+  // corners are rounded, and it darkens where it goes under the nearer one.
   void DrawCards(ImDrawList* dl) {
     card_rects_.clear();
     const float w = S(39);
-    const float inset = S(8);
     auto card = [&](int id, int slot, bool left) {
       const float reach = w * float(slot + 1) * fan_;
-      float x0, x1;
-      if (left) {
-        x0 = p0_.x - reach;
-        x1 = x0 + w + S(10);
-      } else {
-        x1 = p1_.x + reach;
-        x0 = x1 - w - S(10);
-      }
-      const ImVec2 a = {x0, p0_.y + inset};
-      const ImVec2 b = {x1, p1_.y - inset};
-      GradientRect(dl, a, b, C(240, 240, 240), C(208, 208, 210), S(4));
-      dl->AddRect(a, b, C(160, 162, 166), S(4), 0, std::max(1.0f, S(1)));
-      // Visible strip: where the label goes.
-      const float vx0 = left ? x0 : x1 - w;
-      const float vx1 = left ? x0 + w : x1;
-      VerticalText(dl, fonts_.Get(false), S(19), {(vx0 + vx1) / 2, (a.y + b.y) / 2},
-                   C(140, 142, 146), blades_[id].title.c_str());
-      card_rects_.push_back({id, ImVec4(vx0, a.y, vx1, b.y)});
+      const float inset = S(7) + S(7) * float(slot) * fan_;
+      const float outer = left ? p0_.x - reach : p1_.x + reach;
+      const float inner = left ? outer + w + S(12) : outer - w - S(12);
+      const float y0 = p0_.y + inset, y1 = p1_.y - inset;
+      const float r = S(7), bulge = S(4);
+      const float dir = left ? -1.0f : 1.0f;  // outwards
+      // Clockwise on screen, as filling wants.
+      auto outline = [&] {
+        if (left) {
+          dl->PathLineTo({inner, y1});
+          dl->PathArcTo({outer + r, y1 - r}, r, 1.5708f, 3.14159f, 8);
+          dl->PathBezierQuadraticCurveTo({outer + dir * bulge, (y0 + y1) / 2}, {outer, y0 + r}, 12);
+          dl->PathArcTo({outer + r, y0 + r}, r, 3.14159f, 4.71239f, 8);
+          dl->PathLineTo({inner, y0});
+        } else {
+          dl->PathLineTo({inner, y0});
+          dl->PathArcTo({outer - r, y0 + r}, r, -1.5708f, 0.0f, 8);
+          dl->PathBezierQuadraticCurveTo({outer + dir * bulge, (y0 + y1) / 2}, {outer, y1 - r}, 12);
+          dl->PathArcTo({outer - r, y1 - r}, r, 0.0f, 1.5708f, 8);
+          dl->PathLineTo({inner, y1});
+        }
+      };
+      // A shadow on what lies behind.
+      dl->AddRectFilled({std::min(outer, inner) - S(2), y0 + S(3)},
+                        {std::max(outer, inner) + S(2), y1 + S(4)}, C(0, 0, 0, 0.25f), r);
+      const int start = dl->VtxBuffer.Size;
+      outline();
+      dl->PathFillConvex(C(236, 236, 238));
+      // Light at the outer edge, darker towards the fold under the nearer page.
+      ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, {outer, 0},
+                                                    {inner, 0}, C(242, 242, 244),
+                                                    C(176, 178, 182));
+      outline();
+      dl->PathStroke(C(112, 114, 120), ImDrawFlags_Closed, std::max(1.0f, S(1.3f)));
+      // A highlight down the outer edge.
+      dl->AddLine({outer - dir * S(3), y0 + r}, {outer - dir * S(3), y1 - r},
+                  C(255, 255, 255, 0.55f), std::max(1.0f, S(1)));
+      const float vx0 = left ? outer : outer - w;
+      const float vx1 = left ? outer + w : outer;
+      VerticalText(dl, fonts_.Get(true), S(19), {(vx0 + vx1) / 2, (y0 + y1) / 2},
+                   C(110, 112, 118), blades_[id].title.c_str());
+      card_rects_.push_back({id, ImVec4(vx0, y0, vx1, y1)});
     };
     // Farthest first, so the nearest lies on top.
     for (int id = 0; id < blade_; ++id) {
@@ -1260,27 +1351,41 @@ class Guide final : public rex::ui::DialogBase {
   }
 
   void DrawPanel(ImDrawList* dl) {
-    const float r = S(5);
-    // A soft shadow, then the slate panel.
-    dl->AddRectFilled({p0_.x - S(3), p0_.y - S(1)}, {p1_.x + S(3), p1_.y + S(5)},
-                      C(0, 0, 0, 0.35f), S(8));
-    GradientRect(dl, p0_, p1_, C(86, 100, 116), C(64, 76, 90), r);
-    dl->AddRect(p0_, p1_, C(140, 152, 168), r, 0, std::max(1.0f, S(1.2f)));
+    const float r = S(4);
+    // A hard shadow, then the slate panel with a bevelled edge: dark outside,
+    // light inside.
+    dl->AddRectFilled({p0_.x - S(2), p0_.y}, {p1_.x + S(4), p1_.y + S(6)}, C(0, 0, 0, 0.45f), r);
+    GradientRect(dl, p0_, p1_, C(80, 90, 102), C(58, 66, 77), r);
+    dl->AddRect({p0_.x - S(1), p0_.y - S(1)}, {p1_.x + S(1), p1_.y + S(1)}, C(16, 20, 26, 0.9f),
+                r, 0, std::max(1.0f, S(1)));
+    dl->AddRect(p0_, p1_, C(158, 166, 178), r, 0, std::max(1.0f, S(2)));
+    // A sheen across the top of the panel.
+    dl->AddRectFilledMultiColor({p0_.x + S(48), p0_.y + S(2)}, {p1_.x - S(2), p0_.y + S(90)},
+                                C(255, 255, 255, 0.06f), C(255, 255, 255, 0.06f),
+                                C(255, 255, 255, 0.0f), C(255, 255, 255, 0.0f));
     // The spine: the blade's name, read top to bottom, under a ring.
     const float spine = S(47);
     const ImVec2 s0 = {p0_.x + S(1), p0_.y + S(1)};
     const ImVec2 s1 = {p0_.x + spine, p1_.y - S(1)};
-    GradientRect(dl, s0, s1, C(70, 82, 97), C(54, 65, 78), r, ImDrawFlags_RoundCornersLeft);
-    dl->AddLine({s1.x, s0.y}, {s1.x, s1.y}, C(40, 48, 58), std::max(1.0f, S(1)));
+    GradientRect(dl, {s0.x + S(1), s0.y + S(1)}, {s1.x, s1.y - S(1)}, C(64, 72, 84),
+                 C(48, 55, 65), S(3), ImDrawFlags_RoundCornersLeft);
+    // A groove between the spine and the rows.
+    dl->AddLine({s1.x, s0.y + S(1)}, {s1.x, s1.y - S(1)}, C(28, 33, 40), std::max(1.0f, S(1.5f)));
+    dl->AddLine({s1.x + S(1.5f), s0.y + S(1)}, {s1.x + S(1.5f), s1.y - S(1)}, C(110, 120, 132),
+                std::max(1.0f, S(1)));
+    // Which controller this is: a ring in four quarters, player 1's (the top
+    // left) lit, as the console showed on the guide's spine.
     const ImVec2 ring = {(s0.x + s1.x) / 2, p0_.y + S(22)};
-    const float turn = float(std::fmod(Now() * 1.6, 6.2831853));
-    dl->PathArcTo(ring, S(10), turn, turn + 5.2f, 28);
-    dl->PathStroke(C(150, 196, 90), 0, S(2.6f));
-    dl->AddCircleFilled({ring.x + S(10) * std::cos(turn), ring.y + S(10) * std::sin(turn)},
-                        S(1.8f), C(190, 230, 120));
+    constexpr float kQuarter = 1.5708f, kGap = 0.3f;
+    // Player 1 top left, 2 top right, 3 bottom left, 4 bottom right.
+    constexpr float kStarts[4] = {3.14159f, 4.71239f, 1.5708f, 0.0f};
+    for (int q = 0; q < 4; ++q) {
+      dl->PathArcTo(ring, S(10), kStarts[q] + kGap / 2, kStarts[q] + kQuarter - kGap / 2, 10);
+      dl->PathStroke(q == 0 ? C(156, 206, 52) : C(112, 120, 132), 0, S(3.4f));
+    }
     const float slide_alpha = 1.0f - std::fabs(slide_) * 0.85f;
-    VerticalText(dl, fonts_.Get(false), S(21), {ring.x, (p0_.y + S(44) + p1_.y) / 2},
-                 C(196, 204, 214, slide_alpha), blades_[blade_].title.c_str());
+    VerticalText(dl, fonts_.Get(true), S(21), {ring.x, (p0_.y + S(44) + p1_.y) / 2},
+                 C(206, 212, 220, slide_alpha), blades_[blade_].title.c_str());
 
     // The rows (or one achievement), slid in from the side after a flip.
     const float offset = slide_ * S(46);
@@ -1324,12 +1429,7 @@ class Guide final : public rex::ui::DialogBase {
       bar_y_ += (target - bar_y_) * std::min(1.0f, ImGui::GetIO().DeltaTime * 22.0f);
     }
     if (count > 0 && !blade.rows[size_t(blade.focus)].header) {
-      const ImVec2 h0 = {a.x - S(5), bar_y_ + S(3)};
-      const ImVec2 h1 = {b.x, bar_y_ + h - S(3)};
-      GradientRect(dl, h0, h1, C(150, 206, 70), C(96, 160, 28), S(3));
-      dl->AddLine({h0.x + S(3), h0.y + S(1.5f)}, {h1.x - S(3), h0.y + S(1.5f)},
-                  C(205, 240, 150, 0.8f), std::max(1.0f, S(1.2f)));
-      dl->AddRect(h0, h1, C(70, 120, 20, 0.8f), S(3), 0, std::max(1.0f, S(1)));
+      FocusBar(dl, {a.x - S(6), bar_y_ + S(3)}, {b.x + S(2), bar_y_ + h - S(3)});
     }
 
     for (int i = blade.first; i < std::min(count, blade.first + kVisibleRows); ++i) {
@@ -1342,10 +1442,12 @@ class Guide final : public rex::ui::DialogBase {
         const float isz = S(30);
         const ImVec2 i0 = {x, y + (h - isz) / 2};
         if (Texture* icon = Icon(row)) {
-          dl->AddImageRounded(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
-                              row.dim ? C(120, 120, 120) : C(255, 255, 255), S(3));
+          dl->AddImage(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
+                       row.dim ? C(120, 120, 120) : C(255, 255, 255));
+          dl->AddRect({i0.x - S(1), i0.y - S(1)}, {i0.x + isz + S(1), i0.y + isz + S(1)},
+                      C(20, 24, 30, 0.8f), 0, 0, std::max(1.0f, S(1)));
         } else {
-          dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f), S(3));
+          dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f));
           const ImVec2 q = fonts_.Measure(true, S(18), "?");
           dl->AddText(fonts_.Get(true), S(18), {i0.x + (isz - q.x) / 2, i0.y + (isz - q.y) / 2},
                       C(150, 160, 172), "?");
@@ -1362,10 +1464,20 @@ class Guide final : public rex::ui::DialogBase {
       const float value_room = row.value.empty()
                                    ? 0.0f
                                    : fonts_.Measure(false, S(20), row.value.c_str()).x + S(40);
-      const std::string label =
-          fonts_.Fit(row.header, size, row.label, b.x - x - value_room - S(8));
-      const ImVec2 ts = fonts_.Measure(row.header, size, label.c_str());
-      dl->AddText(fonts_.Get(row.header), size, {x, y + (h - ts.y) / 2}, colour, label.c_str());
+      const std::string label = fonts_.Fit(true, size, row.label, b.x - x - value_room - S(8));
+      const ImVec2 ts = fonts_.Measure(true, size, label.c_str());
+      if (focused) {
+        // Pressed into the glass.
+        dl->AddText(fonts_.Get(true), size, {x, y + (h - ts.y) / 2 + S(1)}, C(40, 64, 10, 0.6f),
+                    label.c_str());
+      }
+      dl->AddText(fonts_.Get(true), size, {x, y + (h - ts.y) / 2}, colour, label.c_str());
+      float value_right = b.x - S(10);
+      if (row.pictogram != Pictogram::kNone) {
+        DrawPictogram(dl, row.pictogram, {b.x - S(20), y + h / 2}, S(24),
+                      focused ? C(255, 255, 255) : C(222, 226, 232));
+        value_right = b.x - S(42);
+      }
       if (!row.value.empty()) {
         const ImVec2 vs = fonts_.Measure(false, S(20), row.value.c_str());
         ImU32 vc = focused ? C(240, 250, 230) : C(206, 214, 224);
@@ -1374,17 +1486,17 @@ class Guide final : public rex::ui::DialogBase {
         }
         if (row.action == Do::kVideoOption || row.action == Do::kSystemOption) {
           // Arrows around a value that left and right change.
-          const float right = b.x - S(26);
+          const float right = b.x - S(28);
           const float left = right - vs.x;
           const float cy = y + h / 2;
-          dl->AddTriangleFilled({left - S(15), cy}, {left - S(8), cy - S(5)},
-                                {left - S(8), cy + S(5)}, vc);
-          dl->AddTriangleFilled({right + S(15), cy}, {right + S(8), cy - S(5)},
-                                {right + S(8), cy + S(5)}, vc);
+          dl->AddTriangleFilled({left - S(17), cy}, {left - S(8), cy - S(7)},
+                                {left - S(8), cy + S(7)}, vc);
+          dl->AddTriangleFilled({right + S(17), cy}, {right + S(8), cy - S(7)},
+                                {right + S(8), cy + S(7)}, vc);
           dl->AddText(fonts_.Get(false), S(20), {left, y + (h - vs.y) / 2}, vc,
                       row.value.c_str());
         } else {
-          dl->AddText(fonts_.Get(false), S(20), {b.x - S(10) - vs.x, y + (h - vs.y) / 2}, vc,
+          dl->AddText(fonts_.Get(false), S(20), {value_right - vs.x, y + (h - vs.y) / 2}, vc,
                       row.value.c_str());
         }
       }
@@ -1393,12 +1505,23 @@ class Guide final : public rex::ui::DialogBase {
     if (count > kVisibleRows) {
       const float track0 = a.y + S(4), track1 = a.y + h * kVisibleRows - S(4);
       const float x = b.x + S(6);
-      dl->AddLine({x, track0}, {x, track1}, C(40, 48, 58, 0.7f), S(3));
+      dl->AddRectFilled({x - S(2), track0}, {x + S(2), track1}, C(30, 36, 44, 0.8f));
       const float span = track1 - track0;
       const float t0 = track0 + span * blade.first / count;
       const float t1 = track0 + span * std::min(count, blade.first + kVisibleRows) / count;
-      dl->AddLine({x, t0}, {x, t1}, C(200, 210, 222, 0.9f), S(3));
+      dl->AddRectFilled({x - S(2), t0}, {x + S(2), t1}, C(196, 204, 214, 0.95f));
     }
+  }
+
+  // The focused row: a square bar of lime glass, lighter on its top half,
+  // with a dark outline and a lit top edge.
+  void FocusBar(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    const float mid = std::floor((a.y + b.y) / 2);
+    dl->AddRectFilled({a.x - S(1), a.y - S(1)}, {b.x + S(1), b.y + S(1)}, C(30, 46, 10, 0.95f));
+    GradientRect(dl, a, {b.x, mid}, C(166, 206, 78), C(134, 182, 50), 0);
+    GradientRect(dl, {a.x, mid}, b, C(104, 152, 28), C(88, 136, 18), 0);
+    dl->AddLine({a.x, a.y + S(0.5f)}, {b.x, a.y + S(0.5f)}, C(220, 246, 170, 0.95f),
+                std::max(1.0f, S(1)));
   }
 
   Texture* Icon(const Row& row) {
@@ -1425,12 +1548,13 @@ class Guide final : public rex::ui::DialogBase {
     const float isz = S(96);
     const ImVec2 i0 = {a.x + S(6), a.y + S(10)};
     if (Texture* icon = Icon(row)) {
-      dl->AddImageRounded(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
-                          row.dim ? C(130, 130, 130) : C(255, 255, 255), S(6));
+      dl->AddImage(icon->ref(), i0, {i0.x + isz, i0.y + isz}, {0, 0}, {1, 1},
+                   row.dim ? C(130, 130, 130) : C(255, 255, 255));
     } else {
-      dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f), S(6));
+      dl->AddRectFilled(i0, {i0.x + isz, i0.y + isz}, C(40, 48, 58, 0.8f));
     }
-    dl->AddRect(i0, {i0.x + isz, i0.y + isz}, C(140, 152, 168), S(6), 0, std::max(1.0f, S(1)));
+    dl->AddRect({i0.x - S(1), i0.y - S(1)}, {i0.x + isz + S(1), i0.y + isz + S(1)},
+                C(170, 178, 190), 0, 0, std::max(1.0f, S(2)));
     const float x = i0.x + isz + S(18);
     const float room = b.x - x - S(8);
     std::string name = row.label;
@@ -1456,7 +1580,7 @@ class Guide final : public rex::ui::DialogBase {
     const std::string fitted = fonts_.Fit(true, S(24), name, room);
     dl->AddText(fonts_.Get(true), S(24), {x, y}, C(255, 255, 255), fitted.c_str());
     y += fonts_.Measure(true, S(24), fitted.c_str()).y + S(4);
-    dl->AddText(fonts_.Get(false), S(20), {x, y}, C(150, 206, 70), value.c_str());
+    dl->AddText(fonts_.Get(true), S(20), {x, y}, C(214, 220, 228), value.c_str());
     y += fonts_.Measure(false, S(20), value.c_str()).y + S(6);
     dl->AddText(fonts_.Get(false), S(19), {x, y}, row.dim ? C(170, 182, 196) : C(220, 226, 232),
                 when.c_str());
@@ -1469,36 +1593,57 @@ class Guide final : public rex::ui::DialogBase {
   // Above the panel: the controller, the player's picture, the clock.
   void DrawTopBar(ImDrawList* dl) {
     const float y = p0_.y - S(21);
-    // Player 1's ring: four quarters, the first lit.
-    const ImVec2 ring = {p0_.x + S(20), y};
-    for (int q = 0; q < 4; ++q) {
-      const float a0 = -3.14159f + q * 1.5708f + 0.18f;
-      dl->PathArcTo(ring, S(9), a0, a0 + 1.2f, 10);
-      dl->PathStroke(q == 0 ? C(150, 220, 70) : C(120, 130, 142, 0.7f), 0, S(3));
+    // The battery of player 1's controller (not shown on a cable), then the
+    // controller.
+    {
+      const float x = p0_.x + S(8);
+      const dcc::pad::Battery battery = dcc::pad::ReadBattery();
+      if (battery.shown) {
+        const ImU32 ink = C(234, 236, 240);
+        dl->AddRect({x, y - S(9)}, {x + S(31), y + S(9)}, ink, S(2), 0, S(2));
+        dl->AddRectFilled({x + S(31), y - S(4)}, {x + S(35), y + S(4)}, ink, S(1));
+        const int bars = std::max(0, battery.bars);
+        for (int i = 0; i < bars; ++i) {
+          dl->AddRectFilled({x + S(4) + float(i) * S(6.5f), y - S(5.5f)},
+                            {x + S(8.5f) + float(i) * S(6.5f), y + S(5.5f)},
+                            bars == 1 ? C(222, 64, 52) : ink);
+        }
+        if (battery.bars < 0) {
+          const ImVec2 q = fonts_.Measure(true, S(15), "?");
+          dl->AddText(fonts_.Get(true), S(15), {x + S(15.5f) - q.x / 2, y - q.y / 2}, ink, "?");
+        }
+      }
+      // The controller, a grey silhouette with its Guide button.
+      const float cx = x + S(62);
+      const ImU32 grey = C(196, 198, 204);
+      dl->AddRectFilled({cx - S(14), y - S(9)}, {cx + S(14), y + S(2)}, grey, S(6));
+      dl->AddEllipseFilled({cx - S(9.5f), y + S(3)}, {S(6), S(8.5f)}, grey, 0.5f, 16);
+      dl->AddEllipseFilled({cx + S(9.5f), y + S(3)}, {S(6), S(8.5f)}, grey, -0.5f, 16);
+      dl->AddCircleFilled({cx - S(5), y - S(4)}, S(2.8f), C(70, 74, 82), 12);
     }
-    dl->AddCircleFilled(ring, S(4.5f), C(205, 212, 222));
     // The picture of the player's avatar, or a silhouette.
     const ImVec2 pic0 = {(p0_.x + p1_.x) / 2 - S(23), p0_.y - S(57)};
     const ImVec2 pic1 = {pic0.x + S(46), pic0.y + S(48)};
     dl->AddRectFilled({pic0.x - S(2), pic0.y - S(2)}, {pic1.x + S(2), pic1.y + S(2)},
-                      C(20, 24, 30, 0.6f), S(4));
+                      C(16, 18, 22, 0.8f));
+    dl->AddRect({pic0.x - S(1), pic0.y - S(1)}, {pic1.x + S(1), pic1.y + S(1)}, C(190, 196, 204),
+                0, 0, std::max(1.0f, S(1)));
     if (picture_ && picture_->ready()) {
       // The picture shows the whole avatar: keep its head and shoulders, as a
       // gamer picture does.
-      GradientRect(dl, pic0, pic1, C(120, 160, 200), C(70, 100, 140), S(3));
+      GradientRect(dl, pic0, pic1, C(104, 112, 122), C(62, 68, 76), 0);
       const float w = float(picture_->width()), h = float(std::max(1, picture_->height()));
       const float u0 = 0.2f, u1 = 0.8f;
       const float v1 = std::min(1.0f, (u1 - u0) * w * (48.0f / 46.0f) / h);
-      dl->AddImageRounded(picture_->ref(), pic0, pic1, {u0, 0.0f}, {u1, v1}, C(255, 255, 255),
-                          S(3));
+      dl->AddImage(picture_->ref(), pic0, pic1, {u0, 0.0f}, {u1, v1}, C(255, 255, 255));
     } else {
-      GradientRect(dl, pic0, pic1, C(110, 122, 138), C(80, 92, 108), S(3));
+      GradientRect(dl, pic0, pic1, C(104, 112, 122), C(62, 68, 76), 0);
       dl->AddCircleFilled({(pic0.x + pic1.x) / 2, pic0.y + S(18)}, S(9), C(200, 208, 218));
       dl->AddCircleFilled({(pic0.x + pic1.x) / 2, pic1.y + S(8)}, S(17), C(200, 208, 218));
     }
     const std::string clock = Clock();
-    const ImVec2 ts = fonts_.Measure(false, S(20), clock.c_str());
-    dl->AddText(fonts_.Get(false), S(20), {p1_.x - ts.x - S(2), y - ts.y / 2}, C(236, 240, 246),
+    const ImVec2 ts = fonts_.Measure(true, S(20), clock.c_str());
+    dl->AddText(fonts_.Get(true), S(20), {p1_.x - ts.x - S(2), y - ts.y / 2}, C(236, 240, 246),
                 clock.c_str());
   }
 
@@ -1507,13 +1652,13 @@ class Guide final : public rex::ui::DialogBase {
     const float y = p1_.y + S(21);
     float x = p0_.x + S(14);
     auto hint = [&](char letter, const char* text) {
-      const float r = S(10.5f);
+      const float r = S(11.5f);
       ButtonGlyph(dl, fonts_, {x + r, y}, r, letter, alpha_);
       x += r * 2 + S(5);
-      const ImVec2 ts = fonts_.Measure(false, S(21), text);
+      const ImVec2 ts = fonts_.Measure(true, S(20), text);
       const ImVec2 at = {x, std::floor(y - ts.y / 2)};
-      dl->AddText(fonts_.Get(false), S(21), {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.6f), text);
-      dl->AddText(fonts_.Get(false), S(21), at, C(236, 238, 242), text);
+      dl->AddText(fonts_.Get(true), S(20), {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.7f), text);
+      dl->AddText(fonts_.Get(true), S(20), at, C(236, 238, 242), text);
       x += ts.x + S(22);
     };
     if (confirm_) {
@@ -1533,12 +1678,14 @@ class Guide final : public rex::ui::DialogBase {
 
   // "Quit the game?", over the panel.
   void DrawConfirm(ImDrawList* dl, ImVec2 c) {
-    dl->AddRectFilled(p0_, p1_, C(0, 0, 0, 0.45f), S(5));
+    dl->AddRectFilled(p0_, p1_, C(0, 0, 0, 0.5f), S(2));
     const ImVec2 a = {c.x - S(220), c.y - S(92)};
     const ImVec2 b = {c.x + S(220), c.y + S(96)};
-    dl->AddRectFilled({a.x - S(3), a.y - S(1)}, {b.x + S(3), b.y + S(5)}, C(0, 0, 0, 0.4f), S(8));
-    GradientRect(dl, a, b, C(92, 106, 122), C(66, 78, 92), S(5));
-    dl->AddRect(a, b, C(150, 162, 178), S(5), 0, std::max(1.0f, S(1.2f)));
+    dl->AddRectFilled({a.x - S(2), a.y}, {b.x + S(4), b.y + S(6)}, C(0, 0, 0, 0.5f), S(2));
+    GradientRect(dl, a, b, C(84, 94, 106), C(60, 68, 79), S(2));
+    dl->AddRect({a.x - S(1), a.y - S(1)}, {b.x + S(1), b.y + S(1)}, C(16, 20, 26, 0.9f), S(2), 0,
+                std::max(1.0f, S(1)));
+    dl->AddRect(a, b, C(158, 166, 178), S(2), 0, std::max(1.0f, S(2)));
     float y = a.y + S(14);
     const char* title = T("Quit Doritos Crash Course?");
     dl->AddText(fonts_.Get(true), S(23), {a.x + S(18), y}, C(255, 255, 255), title);
@@ -1552,11 +1699,10 @@ class Guide final : public rex::ui::DialogBase {
       const ImVec2 r1 = {b.x - S(12), r0.y + S(34)};
       confirm_rects_[size_t(i)] = ImVec4(r0.x, r0.y, r1.x, r1.y);
       if (confirm_->focus == i) {
-        GradientRect(dl, r0, r1, C(150, 206, 70), C(96, 160, 28), S(3));
-        dl->AddRect(r0, r1, C(70, 120, 20, 0.8f), S(3), 0, std::max(1.0f, S(1)));
+        FocusBar(dl, r0, r1);
       }
-      const ImVec2 ts = fonts_.Measure(false, S(22), options[i]);
-      dl->AddText(fonts_.Get(false), S(22), {r0.x + S(10), r0.y + (S(34) - ts.y) / 2},
+      const ImVec2 ts = fonts_.Measure(true, S(22), options[i]);
+      dl->AddText(fonts_.Get(true), S(22), {r0.x + S(10), r0.y + (S(34) - ts.y) / 2},
                   C(255, 255, 255), options[i]);
     }
   }
@@ -1798,9 +1944,13 @@ void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio) {
     return;
   }
   // The pop-ups replace ReXGlue's achievement toast, which is moved out of
-  // sight (its gap from the screen's edge is only used by the toast).
+  // sight (its gap from the screen's edge is only used by the toast). Once:
+  // the pop-ups stay when the game is started again.
   g.ui->PostTask([] {
     Shared& g = G();
+    if (g.toast) {
+      return;
+    }
     g.ui->GetStyle().metrics.toast_padding = -100000.0f;
     auto toast = std::make_unique<Toast>(dcc::ui::LoadFonts(g.ui->GetFonts()));
     g.toast = toast.get();
@@ -1815,12 +1965,17 @@ void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio) {
       });
 }
 
-void Detach() {
+void Release() {
   Shared& g = G();
-  g.unlock_listener = {};
-  g.toast = nullptr;
-  dcc::sounds::Shutdown();
+  // The achievement manager goes with the game: the listener has to go first.
+  g.unlock_listener.Reset();
   g.title = nullptr;
+}
+
+void Detach() {
+  Release();
+  G().toast = nullptr;
+  dcc::sounds::Shutdown();
 }
 
 bool Open(bool achievements) {

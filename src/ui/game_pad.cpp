@@ -2,19 +2,22 @@
 
 #include "game_pad.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include <rex/hid/input_system.h>
 #include <rex/hid/pad.h>
 #include <rex/ppc/hook.h>
+
+#if DCC_HAS_SDL3
+#include <SDL3/SDL.h>
+#endif
 
 #include "../avatar/xe_compat.h"
 
@@ -58,17 +61,55 @@ void WatchShortcuts(uint16_t buttons) {
   }
 }
 
-// The thread that reads the pad.
-struct Reader {
-  std::mutex mutex;
-  std::condition_variable wake;
-  bool stop = false;
-  std::thread thread;
-};
-Reader reader;
+// The battery: shown | (bars + 1) << 8.
+std::atomic<rex::hid::IInputSystem*> input_system{nullptr};
+std::atomic<uint32_t> battery{0};
+std::atomic<double> battery_read_at{-100.0};
 
-// When the game last read player 1's pad.
-std::atomic<double> last_guest_read{-1.0};
+// Asks for player 1's battery: the SDL gamepad that is player 1's pad (the
+// same vendor and product, player index 0 first) and its power state. Only
+// from the game's own pad reads, and only while the guide is up.
+void ReadBatteryNow() {
+  rex::hid::IInputSystem* input = input_system.load();
+  if (!input) {
+    return;
+  }
+  uint32_t value = 0;
+#if DCC_HAS_SDL3
+  const auto info = input->GetPadInfo(0);
+  int count = 0;
+  SDL_JoystickID* ids = SDL_GetGamepads(&count);
+  SDL_Gamepad* chosen = nullptr;
+  for (int i = 0; ids && i < count; ++i) {
+    SDL_Gamepad* gamepad = SDL_GetGamepadFromID(ids[i]);
+    if (!gamepad) {
+      continue;
+    }
+    if (info && info->vendor && (SDL_GetGamepadVendor(gamepad) != info->vendor ||
+                                 SDL_GetGamepadProduct(gamepad) != info->product)) {
+      continue;
+    }
+    if (!chosen || SDL_GetGamepadPlayerIndex(gamepad) == 0) {
+      chosen = gamepad;
+    }
+  }
+  SDL_free(ids);
+  if (chosen) {
+    int percent = -1;
+    const SDL_PowerState power = SDL_GetGamepadPowerInfo(chosen, &percent);
+    const bool wireless =
+        SDL_GetGamepadConnectionState(chosen) == SDL_JOYSTICK_CONNECTION_WIRELESS;
+    // On a cable (charging or not) the battery isn't shown, as on a console.
+    const bool on_battery = power == SDL_POWERSTATE_ON_BATTERY ||
+                            (wireless && power == SDL_POWERSTATE_UNKNOWN);
+    if (on_battery) {
+      const int bars = percent < 0 ? -1 : std::min(4, (percent + 24) / 25);
+      value = 1u | uint32_t(bars + 1) << 8;
+    }
+  }
+#endif
+  battery.store(value);
+}
 
 // A new reading of player 1's pad: the snapshot, and the shortcuts.
 void Store(uint64_t value) {
@@ -76,50 +117,18 @@ void Store(uint64_t value) {
   WatchShortcuts(uint16_t(value));
 }
 
-// Reads the pad only while one of the port's screens is up and the game has
-// stopped reading it. Never before the game runs: the profile picker reads
-// the pad from the UI thread, and a read here waits for the UI thread (the
-// SDL driver pumps its events there) while holding the input system.
-void ReadLoop(rex::hid::IInputSystem* input) {
-  std::unique_lock lock(reader.mutex);
-  while (!reader.stop) {
-    reader.wake.wait_for(lock, std::chrono::milliseconds(16));
-    if (reader.stop || !AnyOnScreen() || Seconds() - last_guest_read.load() < 0.1) {
-      continue;
-    }
-    lock.unlock();
-    uint64_t value = 0;
-    if (auto reading = input->GetState(0)) {
-      const rex::hid::PadState& pad = reading->state;
-      value = uint64_t(pad.buttons) | uint64_t(pad.left_trigger) << 16 |
-              uint64_t(pad.right_trigger) << 24 | uint64_t(uint16_t(pad.thumb_lx)) << 32 |
-              uint64_t(uint16_t(pad.thumb_ly)) << 48;
-    }
-    Store(value);
-    lock.lock();
-  }
-}
-
 }  // namespace
 
-void Start(rex::hid::IInputSystem& input) {
-  std::lock_guard lock(reader.mutex);
-  if (reader.thread.joinable()) {
-    return;
-  }
-  reader.stop = false;
-  reader.thread = std::thread(ReadLoop, &input);
+Battery ReadBattery() {
+  const uint32_t value = battery.load();
+  Battery out;
+  out.shown = value & 1;
+  out.bars = int(value >> 8) - 1;
+  return out;
 }
 
-void Stop() {
-  {
-    std::lock_guard lock(reader.mutex);
-    reader.stop = true;
-  }
-  reader.wake.notify_all();
-  if (reader.thread.joinable()) {
-    reader.thread.join();
-  }
+void SetInput(rex::hid::IInputSystem* input) {
+  input_system.store(input);
 }
 
 State Read() {
@@ -210,7 +219,13 @@ void AfterGetState(uint32_t user, uint32_t state_address, uint32_t result) {
     const uint16_t ly = uint16_t(state[10] << 8 | state[11]);
     dcc::pad::Store(uint64_t(buttons) | uint64_t(state[6]) << 16 | uint64_t(state[7]) << 24 |
                     uint64_t(lx) << 32 | uint64_t(ly) << 48);
-    dcc::pad::last_guest_read.store(dcc::pad::Seconds());
+    // The battery, every few seconds while the guide is up.
+    const double now = dcc::pad::Seconds();
+    if (dcc::pad::OnScreen(dcc::pad::Screen::kGuide) &&
+        now - dcc::pad::battery_read_at.load() > 3.0) {
+      dcc::pad::battery_read_at.store(now);
+      dcc::pad::ReadBatteryNow();
+    }
   }
   if (dcc::pad::AnyOnScreen()) {
     std::memset(state + 4, 0, 12);

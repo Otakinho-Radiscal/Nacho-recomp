@@ -289,11 +289,19 @@ perdia a corrida.
 - **Botão Guide**: o ReXGlue esconde o Guide (0x0400) do jogo com `hid.guide_button = false`. O port liga a opção
   na camada do título e tira o bit de volta nas leituras do jogo (`XInputGetState`/`Ex`, `src/ui/game_pad.cpp`),
   então só o port vê o botão, como no console. O guia e o editor leem o controle do jogador 1 nas próprias
-  leituras do jogo, que continuam com o guia aberto (visto nos menus). Se o jogo parar de ler com uma dessas telas
-  aberta, uma thread do port lê no lugar (`IInputSystem::GetState(0)`). Essa thread só começa depois que o jogo é
-  lançado: uma leitura segura o input enquanto espera a thread da UI (o driver SDL bombeia os eventos lá), e a
-  tela "Quem vai jogar?" lê o controle pela thread da UI. No primeiro build a thread começava no `OnInit`, e as
-  duas leituras se travaram na tela de perfis.
+  leituras do jogo, que continuam com o guia aberto (visto nos menus). O port não lê o input por conta própria:
+  uma leitura (`IInputSystem::GetState`) segura o input enquanto espera a thread da UI, onde o driver SDL bombeia
+  os eventos. Uma thread do port que lia o controle travou com a tela "Quem vai jogar?" (que lê pela thread da UI)
+  e no fechamento do jogo (a thread da UI esperava a do port terminar).
+- **Bateria do controle**: o SDK não dá o nível da bateria, então o port pergunta ao SDL3 (o mesmo DLL que o
+  driver de entrada do SDK usa): o gamepad do jogador 1 é o de mesmo fabricante e produto do `GetPadInfo(0)`
+  (com o índice de jogador 0 do SDL na frente), e `SDL_GetGamepadPowerInfo` dá o estado e a porcentagem. O ícone
+  aparece só com o controle na bateria (`SDL_POWERSTATE_ON_BATTERY`); no cabo, carregando ou não, ele some, como
+  no console. A pergunta é feita nas leituras de controle do próprio jogo, a cada 3 s, e só com o guia aberto.
+- **Fechar o jogo**: o `AchievementManager` vai embora quando o `TitleApp::OnStop` descarrega o jogo, então o
+  ouvinte de conquistas do guia sai antes (`DccApp::OnStop` chama `guide::Detach`; `OnTitleExit`, quando o jogo
+  sai sozinho e pode ser reiniciado, chama `guide::Release`). Solto depois, ele lia memória liberada
+  (ACCESS_VIOLATION em `rexxam.dll` ao fechar).
 - **XN_SYS_UI** (notificação 0x00000009): o port manda `1` quando o guia abre e `0` quando fecha
   (`TitleRuntime::GetNotificationBroadcaster()`), como o XAM faz com o guia do console; o jogo decide se pausa.
   Se o guia some sem fechar (overlay escondido por fora), o aviso de conquista percebe que passou um frame sem o
