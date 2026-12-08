@@ -117,6 +117,7 @@ const char* T(const char* en) {
       {"Quit", "Sair"},
       {"Cancel", "Cancelar"},
       {"Achievement unlocked", "Conquista desbloqueada"},
+      {"Avatar award unlocked", "Pr\xC3\xAAmio de avatar desbloqueado"},
       {"Avatar awards", "Pr\xC3\xAAmios de avatar"},
       {"Awarded", "Recebido"},
       {"Not awarded", "N\xC3\xA3o recebido"},
@@ -395,6 +396,14 @@ std::string Clock() {
 
 class Toast;
 
+// What a pop-up tells: an achievement unlocked, or an avatar award given.
+struct Notice {
+  bool award = false;
+  rex::Achievement achievement;
+  std::string name;          // the award's
+  std::vector<uint8_t> png;  // the award's picture
+};
+
 struct Shared {
   rex::ui::IUISystem* ui = nullptr;
   rex::kernel::TitleRuntime* title = nullptr;
@@ -402,6 +411,8 @@ struct Shared {
   std::unique_ptr<GuideSettings> settings;
   rex::ScopeGuard unlock_listener;
   Toast* toast = nullptr;  // owned by the UI system
+  std::mutex pending_mutex;
+  std::vector<Notice> pending;  // pop-ups that came before the toast
   std::atomic<bool> want_achievements{false};
   std::atomic<bool> close_requested{false};
   std::atomic<bool> told_game{false};  // XN_SYS_UI is up
@@ -424,7 +435,7 @@ void TellGame(bool up) {
 
 // --- Drawing helpers -------------------------------------------------------------
 
-ImU32 Rgba(int r, int g, int b, float a) {
+ImU32 Rgba(int r, int g, int b, float a = 1.0f) {
   return IM_COL32(r, g, b, int(std::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f));
 }
 
@@ -1745,9 +1756,9 @@ class Toast final : public rex::ui::DialogBase {
  public:
   explicit Toast(const Fonts& fonts) : fonts_(fonts) {}
 
-  void Push(const rex::Achievement& achievement) {
+  void Push(Notice notice) {
     std::lock_guard lock(mutex_);
-    queue_.push_back(achievement);
+    queue_.push_back(std::move(notice));
   }
 
   bool NeedsContinuousPaint() const override {
@@ -1768,8 +1779,11 @@ class Toast final : public rex::ui::DialogBase {
       showing_ = true;
       started_ = now;
       icon_.reset();
-      if (G().title) {
-        const std::vector<uint8_t> png = AchievementIconPng(*G().title, current_.image_id);
+      std::vector<uint8_t> png = current_.png;
+      if (!current_.award && G().title) {
+        png = AchievementIconPng(*G().title, current_.achievement.image_id);
+      }
+      {
         int w = 0, h = 0;
         std::vector<uint8_t> rgba;
         if (!png.empty() && dcc::ui::DecodePng(png.data(), png.size(), &w, &h, &rgba)) {
@@ -1791,10 +1805,6 @@ class Toast final : public rex::ui::DialogBase {
   }
 
  private:
-  static constexpr float kGrow = 0.25f, kUnroll = 0.35f, kHold = 4.6f, kRollUp = 0.3f,
-                         kShrink = 0.22f;
-  static constexpr float kTotal = kGrow + kUnroll + kHold + kRollUp + kShrink;
-
   // The guide was hidden from outside when a frame went by without it: tell
   // the game the system UI is down.
   void WatchGuide() {
@@ -1803,86 +1813,163 @@ class Toast final : public rex::ui::DialogBase {
     }
   }
 
+  // The console's pop-up: the player's ring with a picture in it, and a
+  // grey pill unrolling from it with two lines of light text. The picture
+  // turns between the achievement's own and a trophy, as the console's turned
+  // between its logo and a trophy.
+  static constexpr float kAppear = 0.55f, kHold = 6.0f, kLeave = 0.45f;
+  static constexpr float kTotal = kAppear + kHold + kLeave;
+
   void Paint(ImDrawList* dl, ImVec2 size, float t) {
     const float s = std::min(size.x / 1280.0f, size.y / 720.0f);
-    // Circle size, bar length and text opacity over time.
-    float circle = 1.0f, unroll = 1.0f, text = 1.0f;
-    const float hold_end = kGrow + kUnroll + kHold;
-    if (t < kGrow) {
-      const float k = t / kGrow;
-      circle = 1.0f + 0.25f * std::sin(k * 3.14159f) * (1.0f - k) + (Ease(k) - 1.0f);
-      unroll = 0.0f;
-      text = 0.0f;
-    } else if (t < kGrow + kUnroll) {
-      unroll = Ease((t - kGrow) / kUnroll);
-      text = std::clamp((t - kGrow - kUnroll * 0.5f) / (kUnroll * 0.5f), 0.0f, 1.0f);
-    } else if (t >= hold_end && t < hold_end + kRollUp) {
-      const float k = (t - hold_end) / kRollUp;
-      unroll = 1.0f - Ease(k);
-      text = std::clamp(1.0f - k * 2.0f, 0.0f, 1.0f);
-    } else if (t >= hold_end + kRollUp) {
-      const float k = (t - hold_end - kRollUp) / kShrink;
-      circle = 1.0f - Ease(k);
-      unroll = 0.0f;
-      text = 0.0f;
+    const float h = 66 * s;           // the pill's height
+    const float ring = h / 2 - 2 * s; // the ring's radius
+    const float fs = 22.5f * s;
+    const char* title = current_.award ? T("Avatar award unlocked") : T("Achievement unlocked");
+    const std::string line = fonts_.Fit(
+        false, fs,
+        current_.award ? current_.name
+                       : std::format("{}G - {}", current_.achievement.gamerscore,
+                                     current_.achievement.label),
+        560 * s);
+    const ImVec2 t1 = fonts_.Measure(false, fs, title);
+    const ImVec2 t2 = fonts_.Measure(false, fs, line.c_str());
+    const float start = 2 * ring + 4 * s;  // the pill hidden behind the ring
+    const float full = start + 12 * s + std::max(t1.x, t2.x) + h * 0.45f;
+
+    // The ring comes in large, the pill unrolls from it as the ring settles
+    // and the text fades in; then the other way round.
+    float ring_scale = 1.0f, ring_alpha = 1.0f, unroll = 1.0f, text = 1.0f;
+    if (t < kAppear) {
+      const float k = t / kAppear;
+      if (k < 0.35f) {
+        const float q = k / 0.35f;
+        ring_alpha = q;
+        ring_scale = 0.7f + 0.55f * Ease(q);
+        unroll = 0.0f;
+        text = 0.0f;
+      } else {
+        const float q = (k - 0.35f) / 0.65f;
+        ring_scale = 1.25f - 0.25f * Ease(q);
+        unroll = Ease(q);
+        text = std::clamp((q - 0.4f) / 0.6f, 0.0f, 1.0f);
+      }
+    } else if (t > kAppear + kHold) {
+      const float q = std::clamp((t - kAppear - kHold) / kLeave, 0.0f, 1.0f);
+      text = std::clamp(1.0f - q * 2.5f, 0.0f, 1.0f);
+      unroll = 1.0f - Ease(std::clamp((q - 0.1f) / 0.6f, 0.0f, 1.0f));
+      ring_scale = 1.0f - 0.3f * Ease(std::clamp((q - 0.5f) / 0.5f, 0.0f, 1.0f));
+      ring_alpha = 1.0f - std::clamp((q - 0.55f) / 0.45f, 0.0f, 1.0f);
     }
-    const float h = 64 * s;
-    const float d = h * circle;
-    const float full = 440 * s;
-    const float width = h + (full - h) * unroll;
-    const ImVec2 c = {size.x / 2, size.y - 80 * s};
-    const ImVec2 a = {c.x - width / 2, c.y - h / 2};
-    const ImVec2 b = {c.x + width / 2, c.y + h / 2};
+    const ImVec2 c = {size.x / 2, size.y - 82 * s};
+    const ImVec2 a = {std::floor(c.x - full / 2), c.y - h / 2};
+    const ImVec2 b = {a.x + start + (full - start) * unroll, c.y + h / 2};
     const ImVec2 dc = {a.x + h / 2, c.y};
+
     if (unroll > 0.0f) {
-      dl->AddRectFilled({a.x, a.y + 3 * s}, {b.x + 2 * s, b.y + 4 * s}, Rgba(0, 0, 0, 0.35f),
+      // A grey pill, a little lighter at the top, with a light grey rim.
+      dl->AddRectFilled({a.x + s, a.y + 3 * s}, {b.x + 2 * s, b.y + 5 * s}, Rgba(0, 0, 0, 0.35f),
                         h / 2);
-      GradientRect(dl, a, b, Rgba(74, 76, 80, 0.94f), Rgba(22, 23, 26, 0.94f), h / 2);
-      // A faint gloss over the top half.
-      dl->AddRectFilledMultiColor({a.x + h * 0.6f, a.y + 3 * s}, {b.x - h * 0.5f, c.y},
-                                  Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.08f),
-                                  Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
-      dl->AddRect(a, b, Rgba(140, 142, 148, 0.9f), h / 2, 0, std::max(1.0f, 1.2f * s));
+      GradientRect(dl, a, b, Rgba(78, 78, 82, 0.93f), Rgba(42, 42, 45, 0.93f), h / 2);
+      const float gloss_end = b.x - h * 0.45f, gloss_fade = b.x - h * 1.1f;
+      if (gloss_fade > a.x + h * 0.6f) {
+        dl->AddRectFilledMultiColor({a.x + h * 0.6f, a.y + 3 * s}, {gloss_fade, c.y - s},
+                                    Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.08f),
+                                    Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
+        dl->AddRectFilledMultiColor({gloss_fade, a.y + 3 * s}, {gloss_end, c.y - s},
+                                    Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.0f),
+                                    Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
+      }
+      dl->AddRect(a, b, Rgba(160, 160, 164, 0.95f), h / 2, 0, std::max(1.0f, 1.8f * s));
     }
-    if (d > 1.0f) {
-      // The disc: a green ring holding the achievement's picture.
-      dl->AddCircleFilled(dc, d / 2, Rgba(46, 104, 14, 1.0f), 48);
-      dl->AddCircleFilled(dc, d / 2 - 2 * s, Rgba(120, 190, 46, 1.0f), 48);
-      const float inner = d / 2 - 6 * s;
-      if (inner > 2.0f) {
-        if (icon_ && icon_->ready()) {
-          dl->AddImageRounded(icon_->ref(), {dc.x - inner * 0.72f, dc.y - inner * 0.72f},
-                              {dc.x + inner * 0.72f, dc.y + inner * 0.72f}, {0, 0}, {1, 1},
-                              IM_COL32_WHITE, inner * 0.25f);
-        } else {
-          const ImVec2 ts = fonts_.Measure(true, inner, "G");
-          dl->AddText(fonts_.Get(true), inner, {dc.x - ts.x / 2, dc.y - ts.y / 2},
-                      IM_COL32_WHITE, "G");
+
+    if (ring_alpha > 0.0f) {
+      const float r = ring * ring_scale;
+      const float band = 6.5f * s * ring_scale;
+      const float mid = r - band / 2 - s;
+      dl->AddCircleFilled(dc, r, Rgba(18, 18, 20, ring_alpha), 48);
+      // The four quarters, player 1's (top left) lit green with a glow.
+      constexpr float kQuarter = 1.5708f, kGap = 0.16f;
+      constexpr float kStarts[4] = {3.14159f, 4.71239f, 1.5708f, 0.0f};
+      for (int q = 0; q < 4; ++q) {
+        const float a0 = kStarts[q] + kGap / 2, a1 = kStarts[q] + kQuarter - kGap / 2;
+        if (q == 0) {
+          dl->PathArcTo(dc, mid, a0, a1, 14);
+          dl->PathStroke(Rgba(120, 210, 40, 0.25f * ring_alpha), 0, band * 1.9f);
         }
+        dl->PathArcTo(dc, mid, a0, a1, 14);
+        dl->PathStroke(q == 0 ? Rgba(124, 204, 38, ring_alpha) : Rgba(96, 96, 100, ring_alpha), 0,
+                       band);
+        dl->PathArcTo(dc, mid + band * 0.22f, a0 + 0.05f, a1 - 0.05f, 14);
+        dl->PathStroke(q == 0 ? Rgba(196, 244, 120, 0.7f * ring_alpha)
+                              : Rgba(150, 150, 156, 0.55f * ring_alpha),
+                       0, band * 0.28f);
+      }
+      // The middle: the picture, then a trophy, turning.
+      const float inner = r - band - 2.5f * s;
+      if (inner > 2.0f) {
+        dl->AddCircleFilled(dc, inner, Rgba(12, 12, 14, ring_alpha), 40);
+        float picture = 1.0f;  // how much of the picture shows, against the trophy
+        if (icon_ && icon_->ready()) {
+          const float since = t - kAppear - 0.6f;
+          if (since > 0.0f) {
+            const float phase = std::fmod(since, 2.2f);
+            // The trophy from 0 to 1.1 s, the picture from 1.1 to 2.2, crossfading.
+            picture = phase < 1.1f ? 1.0f - std::clamp(phase / 0.2f, 0.0f, 1.0f) +
+                                         std::clamp((phase - 0.9f) / 0.2f, 0.0f, 1.0f)
+                                   : 1.0f - std::clamp((phase - 2.0f) / 0.2f, 0.0f, 1.0f);
+            picture = std::clamp(picture, 0.0f, 1.0f);
+          }
+          const float half = inner * 0.94f;
+          dl->AddImageRounded(icon_->ref(), {dc.x - half, dc.y - half}, {dc.x + half, dc.y + half},
+                              {0, 0}, {1, 1}, Rgba(255, 255, 255, picture * ring_alpha), half);
+        } else {
+          picture = 0.0f;
+        }
+        if (picture < 1.0f) {
+          DrawPictogram(dl, current_.award ? Pictogram::kShirt : Pictogram::kTrophy, dc,
+                        inner * 1.25f, Rgba(240, 240, 242, (1.0f - picture) * ring_alpha));
+        }
+        // Glass over the middle.
+        dcc::ui::RadialGradient(dl, {dc.x, dc.y - inner * 0.45f}, {inner * 0.75f, inner * 0.4f},
+                                Rgba(255, 255, 255, 0.22f * ring_alpha),
+                                Rgba(255, 255, 255, 0.0f));
       }
     }
+
     if (text > 0.0f) {
-      const float x = a.x + h + 12 * s;
-      const float room = b.x - x - h / 2;
-      dl->PushClipRect({x, a.y}, {b.x - 8 * s, b.y}, true);
-      const char* title = T("Achievement unlocked");
-      dl->AddText(fonts_.Get(false), 17 * s, {x, a.y + 9 * s}, Rgba(200, 204, 210, text), title);
-      const std::string line = fonts_.Fit(
-          true, 21 * s, std::format("{}G - {}", current_.gamerscore, current_.label), room);
-      dl->AddText(fonts_.Get(true), 21 * s, {x, a.y + 31 * s}, Rgba(255, 255, 255, text),
-                  line.c_str());
+      const float x = dc.x + ring + 10 * s;
+      dl->PushClipRect({x, a.y}, {b.x - h * 0.3f, b.y}, true);
+      const float y1 = std::floor(c.y - t1.y + 1 * s), y2 = std::floor(c.y - 1 * s);
+      const ImU32 shadow = Rgba(0, 0, 0, 0.6f * text);
+      const ImU32 ink = Rgba(228, 228, 232, text);
+      dl->AddText(fonts_.Get(false), fs, {x + s, y1 + s}, shadow, title);
+      dl->AddText(fonts_.Get(false), fs, {x, y1}, ink, title);
+      dl->AddText(fonts_.Get(false), fs, {x + s, y2 + s}, shadow, line.c_str());
+      dl->AddText(fonts_.Get(false), fs, {x, y2}, ink, line.c_str());
       dl->PopClipRect();
     }
   }
 
   Fonts fonts_;
   mutable std::mutex mutex_;
-  std::deque<rex::Achievement> queue_;
-  rex::Achievement current_;
+  std::deque<Notice> queue_;
+  Notice current_;
   bool showing_ = false;
   double started_ = 0;
   std::unique_ptr<Texture> icon_;
 };
+
+// A pop-up, from any thread.
+void Notify(Notice notice) {
+  Shared& g = G();
+  std::lock_guard lock(g.pending_mutex);
+  if (g.toast) {
+    g.toast->Push(std::move(notice));
+  } else {
+    g.pending.push_back(std::move(notice));
+  }
+}
 
 // --- Registration ------------------------------------------------------------------
 
@@ -1953,16 +2040,30 @@ void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio) {
     }
     g.ui->GetStyle().metrics.toast_padding = -100000.0f;
     auto toast = std::make_unique<Toast>(dcc::ui::LoadFonts(g.ui->GetFonts()));
-    g.toast = toast.get();
+    {
+      std::lock_guard lock(g.pending_mutex);
+      for (Notice& notice : g.pending) {
+        toast->Push(std::move(notice));
+      }
+      g.pending.clear();
+      g.toast = toast.get();
+    }
     g.ui->AddDialog(std::move(toast));
   });
   g.unlock_listener = title.GetAchievementManager().RegisterNotificationCallback(
       [](const rex::xam::AchievementEvent& event) {
-        Shared& g = G();
-        if (g.toast) {
-          g.toast->Push(event.achievement);
-        }
+        Notice notice;
+        notice.achievement = event.achievement;
+        Notify(std::move(notice));
       });
+  // The avatar items the game gives pop up the same way, as on a console.
+  dcc::avatar_awards::OnGranted([](const dcc::avatar_awards::Award& award) {
+    Notice notice;
+    notice.award = true;
+    notice.name = award.name;
+    notice.png = award.icon;
+    Notify(std::move(notice));
+  });
 }
 
 void Release() {
@@ -1974,7 +2075,11 @@ void Release() {
 
 void Detach() {
   Release();
-  G().toast = nullptr;
+  dcc::avatar_awards::OnGranted(nullptr);
+  {
+    std::lock_guard lock(G().pending_mutex);
+    G().toast = nullptr;
+  }
   dcc::sounds::Shutdown();
 }
 

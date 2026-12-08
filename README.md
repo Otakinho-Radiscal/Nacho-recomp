@@ -53,8 +53,8 @@ The repository holds no game files. You bring your own copy of the game.
 - **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
   *Achievements* button opens them in the guide (the SDK's list is on F7)
 - **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
-  installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) show up in the avatar
-  editor
+  installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) pop up when you earn
+  them and show up in the avatar editor
 - **Progress saved between races**: an improved best time is written a few seconds after the finish line, once
   the celebration is over, or sooner if you leave the results first, so closing the game no longer loses the
   races since the last visit to the main menu
@@ -277,10 +277,14 @@ only and ignored by git.
 - [x] Profile selector (gamertag, XUID, avatar, saves and achievements per profile; import Xbox 360 profiles)
 - [x] Avatar editor (features, style, colours, body size, new avatars, outfits)
 - [x] Title update and the City Lights DLC
-- [ ] Split screen with each controller's own avatar
-- [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
 - [x] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
   screen and pop-ups to match
+- [x] Avatar award pop-ups in the guide's style
+- [ ] Gamer pictures on the "Who's playing?" screen
+- [ ] One setup tool for the avatar, sound and title update files
+- [ ] Local leaderboards with the best times
+- [ ] Split screen with each controller's own avatar
+- [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation

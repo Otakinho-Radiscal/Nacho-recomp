@@ -54,8 +54,8 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
 - **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
-  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
-  editor de avatar
+  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem num
+  aviso quando você ganha e ficam no editor de avatar
 - **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
   quando acaba a comemoração, ou antes se você sair do resultado, então fechar o jogo não perde mais as corridas
   desde a última volta ao menu principal
@@ -278,10 +278,14 @@ pelo git.
 - [x] Seletor de perfil (gamertag, XUID, avatar, saves e conquistas por perfil; importar perfis do 360)
 - [x] Editor de avatar (características, estilo, cores, tamanho do corpo, avatares novos, visuais)
 - [x] Title update e a DLC City Lights
-- [ ] Tela dividida com o avatar de cada controle
-- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [x] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
   conquista no mesmo estilo
+- [x] Avisos de prêmio de avatar no estilo do guia
+- [ ] Gamer pictures na tela "Quem vai jogar?"
+- [ ] Uma ferramenta só para preparar os arquivos de avatar, sons e title update
+- [ ] Placar local com os melhores tempos
+- [ ] Tela dividida com o avatar de cada controle
+- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português
