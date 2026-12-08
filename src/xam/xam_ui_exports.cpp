@@ -9,6 +9,8 @@
 #include <rex/ppc/hook.h>
 #include <rex/ui/ui_system.h>
 
+#include "../guide/guide.h"
+
 namespace {
 
 std::atomic<rex::ui::IUISystem*> ui_system{nullptr};
@@ -16,8 +18,13 @@ std::atomic<rex::ui::IUISystem*> ui_system{nullptr};
 constexpr u32 kErrorSuccess = 0;
 constexpr u32 kErrorFunctionFailed = 0x0000065B;  // ERROR_FUNCTION_FAILED
 
-// The main menu's "Achievements" button: the SDK's achievements overlay (F7).
+// The main menu's "Achievements" button: the guide's achievements, as on a
+// console (the SDK's achievements overlay, F7, when the guide can't open).
 u32 XamShowAchievementsUI(u32 user_index) {
+  if (dcc::guide::Open(true)) {
+    REXLOG_INFO("XamShowAchievementsUI(user {}): opening the guide's achievements", user_index);
+    return kErrorSuccess;
+  }
   rex::ui::IUISystem* ui = ui_system.load();
   if (!ui) {
     return kErrorFunctionFailed;

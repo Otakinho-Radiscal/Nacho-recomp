@@ -46,8 +46,12 @@ The repository holds no game files. You bring your own copy of the game.
   a 3D preview, and the game swaps it in on the spot
 - **Profiles**: a "Who's playing?" screen when the game starts; each profile has its own gamertag, XUID, avatar,
   saves and achievements, and Xbox 360 profiles can be imported
+- **The guide**: the controller's **Guide** button (or **F1**) opens a port menu in the style of the Xbox 360
+  guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the avatar editor,
+  video and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
+  `tools/prepare_sounds.py` the guide plays the console's own sounds
 - **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
-  *Achievements* button opens the achievements screen (also on F7)
+  *Achievements* button opens them in the guide (the SDK's list is on F7)
 - **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
   installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) show up in the avatar
   editor
@@ -167,6 +171,18 @@ Ctrl+Z, Q/E to turn) or the mouse. *Save and exit* writes the profile's `manifes
 keeps the old file as `manifest.orig.bin`. Saved outfits go in the profile's `outfits/`. The game's controls are paused while the
 editor is open.
 
+The guide (the controller's **Guide** button, or **F1**) plays the console's own sounds when they are in `sounds/`.
+They come from the same system update:
+
+```powershell
+python tools\prepare_sounds.py --package "<update>\$SystemUpdate\su20076000_00000000"
+```
+
+The sounds are XMA, so the script needs PyAV (`pip install av`) or `ffmpeg` on the PATH. Without them the guide is
+silent. On Windows, the Xbox Game Bar takes the Guide button by default: turn off *Open Xbox Game Bar using this
+button on a controller* in Settings → Gaming → Xbox Game Bar, or use F1. In the guide, LB and RB (or Page Up and
+Page Down) flip the blades, A selects, B goes back and Y quits the game (after asking). The settings changed there are kept in `dcc.toml`.
+
 ### 6. Title update and the City Lights DLC (optional)
 
 The *City Lights* DLC (London and Vegas courses) needs the game's title update, which also brings its three
@@ -220,12 +236,14 @@ nacho-recomp/
 │   ├── dcc_hooks.cpp       game hooks (REX_HOOK / REX_DETOUR)
 │   ├── avatar/             XamAvatar* and LDI* exports (adapted from Kixenia)
 │   │   └── ui/             avatar editor overlay and CPU avatar renderer
+│   ├── guide/              the guide (Guide button / F1), its pop-ups and sounds
 │   ├── profile/            profile store and the "Who's playing?" screen
-│   ├── ui/                 fonts, textures and drawing shared by both screens
+│   ├── ui/                 fonts, textures, drawing and the controller, shared by the screens
 │   └── xam/                system screens the game opens (achievements)
 ├── patches/rexglue-sdk/    SDK patches (profiles, save names)
 ├── thirdparty/mspack/      libmspack (LZX decoder)
-├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py
+├── thirdparty/stb/         stb_image (PNG decoder, for achievement and award pictures)
+├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py
 ├── re/                     RTTI class map, import list, Ghidra script
 ├── docs/                   reverse engineering notes (pt-BR)
 ├── dcc_manifest.toml       codegen settings for the original game (one manual jump table)
@@ -233,7 +251,7 @@ nacho-recomp/
 └── dev-shell.ps1           Windows build shell
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` and `out/` are local
 only and ignored by git.
 
 ## Tools
@@ -246,6 +264,7 @@ only and ignored by git.
 | `tools/pak_extract.py data.pak <out> [--list]` | Extracts the game's `data.pak` (LZMA) |
 | `tools/callgraph.py generated/default callers <func>` | Finds the callers of a function in the generated C++ (`generated/tu` with the title update) |
 | `tools/prepare_avatar.py` | Builds the `avatar/` folder from the system update and a profile |
+| `tools/prepare_sounds.py` | Takes the guide's sounds out of the system update into `sounds/` |
 | `tools/import_profile.py` | Turns an Xbox 360 profile into a profile here (XUID, avatar, achievements) |
 | `tools/apply_title_update.py <TU package>` | Applies the title update to `default.xex` for recompiling (`--revert` undoes it) |
 | `re/ghidra_apply_rtti_names.py` | Names virtual functions in Ghidra from the RTTI map |
@@ -260,7 +279,7 @@ only and ignored by git.
 - [x] Title update and the City Lights DLC
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
-- [ ] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
+- [x] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
   screen and pop-ups to match
 - [ ] Enhancements: resolution, widescreen, frame rate
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
@@ -283,13 +302,14 @@ nacho-recomp is released under the [GNU GPL v3](LICENSE). Third-party code keeps
 |---|---|---|
 | `src/avatar/` | adapted from Kixenia / Xenia | BSD (`src/avatar/LICENSE.kixenia`) |
 | `thirdparty/mspack/` | libmspack | LGPL-2.1 (`COPYING.LIB`) |
+| `thirdparty/stb/` | stb_image | MIT or public domain (in the file) |
 | SDK (dependency, not included) | ReXGlue SDK | BSD-3-Clause |
 
 ### Legal
 
 This repository contains **no** game or Xbox 360 system files: no `default.xex`, no `data.pak`, no recompiler
-output, no compiled executables and no avatar assets. You need your own copy of Doritos Crash Course and, for
-avatars, the Xbox 360 system update and your own profile.
+output, no compiled executables, no avatar assets and no console sounds. You need your own copy of Doritos Crash
+Course and, for avatars and the guide's sounds, the Xbox 360 system update and your own profile.
 
 Doritos Crash Course and Doritos are property of their respective owners (Frito-Lay, Microsoft, Wanako Games /
 Behaviour Interactive). nacho-recomp is a fan project with no affiliation with any of them.

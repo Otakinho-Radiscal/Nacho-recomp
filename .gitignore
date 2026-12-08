@@ -7,6 +7,8 @@ assets/
 dumps/
 # AvatarAssetPack.toc (Microsoft) + manifest do seu avatar
 /avatar/
+# sons do guia do console (Microsoft), do tools/prepare_sounds.py
+/sounds/
 # perfis locais (gamertag, XUID, avatar, conquistas importadas)
 /profiles/
 # arquivos do title update (patch.pak, AvatarAwards) e pacotes de DLC

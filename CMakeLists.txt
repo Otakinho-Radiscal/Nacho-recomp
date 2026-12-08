@@ -81,6 +81,10 @@ set(DCC_HOST_SOURCES
     src/profile/profile_store.cpp
     src/profile/profile_picker.cpp
     src/ui/ui_common.cpp
+    src/ui/game_pad.cpp
+    # The guide (Guide button or F1) and its sounds
+    src/guide/guide.cpp
+    src/guide/guide_sounds.cpp
     # Avatares (XamAvatar* + LDI*), adaptado do Kixenia
     src/avatar/xam_avatar_exports.cpp
     src/avatar/xam_avatar_assets.cpp
@@ -98,9 +102,14 @@ set_target_properties(dcc_mspack PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(dcc_common OBJECT ${DCC_HOST_SOURCES})
 rexglue_setup_host_library(dcc_common)
-target_include_directories(dcc_common PRIVATE src/avatar)
+target_include_directories(dcc_common PRIVATE src/avatar thirdparty/stb)
 target_compile_definitions(dcc_common PRIVATE DCC_TITLE_UPDATE=$<BOOL:${DCC_TITLE_UPDATE}>)
 target_link_libraries(dcc_common PRIVATE dcc_mspack)
+# SDL3 (the SDK's), for the battery of the controller shown in the guide.
+if (TARGET SDL3::SDL3-shared)
+  target_link_libraries(dcc_common PRIVATE SDL3::SDL3-shared)
+  target_compile_definitions(dcc_common PRIVATE DCC_HAS_SDL3=1)
+endif ()
 if (WIN32)
   # getenv/fopen "inseguros" do CRT: avisos sem importância aqui
   target_compile_definitions(dcc_common PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -116,3 +125,6 @@ endif ()
 rexglue_setup_target(dcc)
 target_compile_definitions(dcc PRIVATE DCC_TITLE_UPDATE=$<BOOL:${DCC_TITLE_UPDATE}>)
 target_link_libraries(dcc PRIVATE dcc_common dcc_mspack)
+if (TARGET SDL3::SDL3-shared)
+  target_link_libraries(dcc PRIVATE SDL3::SDL3-shared)
+endif ()

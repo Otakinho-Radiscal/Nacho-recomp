@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -50,6 +51,10 @@ class Texture {
   ImTextureData data_;
   bool ready_ = false;
 };
+
+// Decodes a PNG into RGBA with straight alpha. False when it isn't one.
+bool DecodePng(const uint8_t* data, size_t size, int* width, int* height,
+               std::vector<uint8_t>* rgba);
 
 // A disc (or an ellipse) fading from |inner| at the centre to |outer| at the rim.
 void RadialGradient(ImDrawList* dl, ImVec2 center, ImVec2 radius, ImU32 inner, ImU32 outer);

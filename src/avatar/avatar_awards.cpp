@@ -89,6 +89,11 @@ std::optional<Award> ReadItem(rex::filesystem::IFileSystemFactory& factory,
     return std::nullopt;
   }
   award.asset = std::move(*asset);
+  if (const ContainerNode* icon = Child(image, image.GetRoot(), "icon.png")) {
+    if (auto png = ReadNode(image, *icon)) {
+      award.icon = std::move(*png);
+    }
+  }
   return award;
 }
 
@@ -181,6 +186,14 @@ std::optional<std::span<const uint8_t>> FindAsset(const uint8_t* id) {
     return std::span<const uint8_t>(award->asset);
   }
   return std::nullopt;
+}
+
+std::vector<const Award*> All() {
+  std::vector<const Award*> all;
+  for (const Award& award : awards) {
+    all.push_back(&award);
+  }
+  return all;
 }
 
 std::vector<const Award*> Owned() {

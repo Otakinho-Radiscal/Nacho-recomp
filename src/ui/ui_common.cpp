@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,23 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#endif
+
+// stb_image (public domain / MIT, thirdparty/stb), for PNG only and private
+// to this file.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
+#include <stb_image.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
 #endif
 
 namespace dcc::ui {
@@ -130,6 +148,23 @@ void Texture::Set(int width, int height, const uint8_t* rgba) {
   data_.SetStatus(data_.TexID == ImTextureID_Invalid ? ImTextureStatus_WantCreate
                                                      : ImTextureStatus_WantUpdates);
   ready_ = true;
+}
+
+bool DecodePng(const uint8_t* data, size_t size, int* width, int* height,
+               std::vector<uint8_t>* rgba) {
+  if (!data || size < 8 || size > size_t(INT_MAX)) {
+    return false;
+  }
+  int w = 0, h = 0, channels = 0;
+  stbi_uc* pixels = stbi_load_from_memory(data, int(size), &w, &h, &channels, 4);
+  if (!pixels) {
+    return false;
+  }
+  rgba->assign(pixels, pixels + size_t(w) * h * 4);
+  stbi_image_free(pixels);
+  *width = w;
+  *height = h;
+  return true;
 }
 
 void RadialGradient(ImDrawList* dl, ImVec2 center, ImVec2 radius, ImU32 inner, ImU32 outer) {
