@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -52,5 +53,9 @@ bool IsOwned(uint32_t award);
 
 // Gives the award numbered |award| (XUserAwardAvatarAssets' number) to the active profile.
 void Grant(uint32_t award);
+
+// Calls |listener| when an award is given to the profile for the first time,
+// on the thread that gave it (the guide shows a pop-up).
+void OnGranted(std::function<void(const Award&)> listener);
 
 }  // namespace dcc::avatar_awards

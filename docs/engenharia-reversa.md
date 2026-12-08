@@ -330,3 +330,26 @@ perdia a corrida.
   ligado. Não deu
   para testar um controle de verdade (o teclado como controle fica neutro com o overlay aberto) nem se o jogo
   pausa numa corrida.
+
+## Imagens do jogador (2026-12-08)
+
+- **As 13 do console** estão no `$flash_xam.xex` (o mesmo do pacote `su20076000_00000000` dos sons), no pacote
+  XUIZ do recurso `shrdres` (0x5BD980 na imagem): `64_fffe07d10002000N0001000N.png` (64x64) e
+  `32_...png` (32x32), N de 0 a 0xC. A dashboard (`dash.xex`) não tem outras: lá só há ícones de interface.
+- **A chave** é o que o perfil guarda no setting `0x4064000F` (XPROFILE_GAMERCARD_PICTURE_KEY, texto UTF-16 em
+  +0x18 da entrada, tamanho em +0x10): title ID + ID da imagem grande (`0002xxxx`) + ID da pequena (`0001xxxx`).
+  O `FFFE07D1.gpd` do perfil também tem a imagem em uso como imagem `0x8000` (PNG 64x64). O perfil do dump usa a
+  `fffe07d10002000700010007`. `tools/import_profile.py` copia as duas coisas para o perfil.
+- **As 2 do jogo**: o XDBF do jogo tem as imagens `0x1000D`/`0x2000D` (a logo) e `0x1000E`/`0x2000E` (a
+  galinha), as mesmas no original e no update. O jogo dá as duas juntas: `sub_829DF810` (slot 100 de uma vtable de
+  204 entradas em 0x8214CEB4 no update, sem RTTI) confere o jogador (índice 0 a 3, logado, flag em +5672), loga
+  `AWARDING_PICTURES` e chama `sub_8297A850`, que põe 13 e 14 numa fila em +14252 do jogador. `sub_8297D4E0`
+  esvazia a fila chamando `sub_82264220` (XUserAwardGamerPicture, mesmo endereço nas duas versões), que vira
+  `XamWriteGamerTile(usuário, 0, 0x20000|id, 0x10000|id, 1, overlapped)`. **Ainda não se sabe que evento chama o
+  slot 100.**
+- O `XamWriteGamerTile` do ReXGlue não faz nada; o port troca a export (`REX_EXPORT`) e guarda a imagem no perfil
+  do jogador 1 (`gamerpics.txt`), com o aviso no estilo do guia. A escolha do perfil fica em `gamerpic.txt` com
+  uma cópia em `gamerpic.png`, para a tela "Quem vai jogar?" mostrar antes do jogo rodar.
+- Teste no container: o seletor no guia (Home → Imagem do jogador) mostra o avatar, as 13 do console e as 2 do
+  jogo trancadas; escolher grava o perfil e troca a imagem em cima do guia e no card do perfil. Um prêmio
+  simulado (chamando o `Award` do port, não o jogo) mostrou o aviso e destrancou a logo.

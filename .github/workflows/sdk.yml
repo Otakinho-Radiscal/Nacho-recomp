@@ -1,0 +1,98 @@
+name: Build the ReXGlue SDK
+
+# Builds the ReXGlue SDK release the port is made for, with the port's patches
+# (patches/rexglue-sdk), through tools/build_sdk.ps1, and packs its install
+# folder as a zip to unpack into rexglue-sdk/out/install/. The lean zip is all
+# that building and playing the port needs; the full one adds the Debug and
+# RelWithDebInfo configurations, Tracy and the .pdb files.
+#
+# Run it from the Actions tab (the zip is kept as a workflow artifact), or push
+# a tag named sdk-<anything> to publish both zips in a GitHub release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "ReXGlue SDK tag to build"
+        required: true
+        default: "v0.13.0"
+      profile:
+        description: "lean (Release only) or full (all configurations, Tracy, .pdb files)"
+        required: true
+        type: choice
+        options:
+          - lean
+          - full
+        default: lean
+  push:
+    tags:
+      - "sdk-*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(github.event_name == 'push' && '["lean","full"]' || format('["{0}"]', inputs.profile)) }}
+    env:
+      SDK_REF: ${{ inputs.ref || 'v0.13.0' }}
+    steps:
+      - name: Check out the port
+        uses: actions/checkout@v7
+        with:
+          path: port
+
+      # The SDK's version comes from its tags, so fetch them.
+      - name: Check out the ReXGlue SDK
+        uses: actions/checkout@v7
+        with:
+          repository: rexglue/rexglue-sdk
+          ref: ${{ env.SDK_REF }}
+          path: port/rexglue-sdk
+          submodules: recursive
+          fetch-depth: 0
+          fetch-tags: true
+
+      # The SDK's own setup: CMake, Ninja and the LLVM it is built with.
+      - name: Set up the toolchain
+        uses: ./port/rexglue-sdk/.github/actions/setup-toolchain
+        with:
+          platform: win-amd64
+
+      - name: Build the SDK (${{ matrix.profile }})
+        shell: pwsh
+        run: |
+          $full = '${{ matrix.profile }}' -eq 'full'
+          ./port/tools/build_sdk.ps1 -Dir port/rexglue-sdk -Ref $env:SDK_REF -Full:$full
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $version = $env:SDK_REF.TrimStart('v')
+          $zip = "rexglue-sdk-$version-nacho-win-amd64-${{ matrix.profile }}.zip"
+          Compress-Archive -Path port/rexglue-sdk/out/install/win-amd64 -DestinationPath $zip
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          '{0}: {1:N1} MB' -f $zip, ((Get-Item $zip).Length / 1MB)
+
+      - name: Keep as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: rexglue-sdk-${{ matrix.profile }}
+          path: ${{ env.ZIP }}
+          retention-days: 30
+
+      - name: Publish in the release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: ${{ env.ZIP }}
+          body: |
+            ReXGlue SDK ${{ env.SDK_REF }} for Windows x64, with the nacho-recomp patches.
+            Unpack the zip into `rexglue-sdk\out\install\` (it holds the `win-amd64` folder).
+            The lean zip builds and plays the port; the full one also has Debug, RelWithDebInfo, Tracy and the .pdb files.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

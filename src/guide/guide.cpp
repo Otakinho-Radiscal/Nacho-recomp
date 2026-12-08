@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -57,6 +58,7 @@
 #include "../avatar/avatar_awards.h"
 #include "../avatar/avatar_profile.h"
 #include "../avatar/xe_compat.h"
+#include "../profile/gamer_picture.h"
 #include "../profile/profile_store.h"
 #include "../ui/game_pad.h"
 #include "../ui/ui_common.h"
@@ -117,6 +119,7 @@ const char* T(const char* en) {
       {"Quit", "Sair"},
       {"Cancel", "Cancelar"},
       {"Achievement unlocked", "Conquista desbloqueada"},
+      {"Avatar award unlocked", "Pr\xC3\xAAmio de avatar desbloqueado"},
       {"Avatar awards", "Pr\xC3\xAAmios de avatar"},
       {"Awarded", "Recebido"},
       {"Not awarded", "N\xC3\xA3o recebido"},
@@ -151,6 +154,15 @@ const char* T(const char* en) {
       {"avatar editor and avatars", "editor e avatares"},
       {"LZX decoder", "decodificador LZX"},
       {"Player 1", "Jogador 1"},
+      {"Gamer picture", "Imagem do jogador"},
+      {"Gamer pictures", "Imagens do jogador"},
+      {"Gamer picture unlocked", "Imagem do jogador desbloqueada"},
+      {"Console pictures", "Imagens do console"},
+      {"Your avatar", "Seu avatar"},
+      {"In use", "Em uso"},
+      {"Keep playing to unlock this picture.", "Continue jogando para desbloquear esta imagem."},
+      {"Run tools/prepare_gamerpics.py for the console's pictures.",
+       "Rode o tools/prepare_gamerpics.py para ter as imagens do console."},
   };
   auto it = kPt.find(en);
   return it == kPt.end() ? en : it->second;
@@ -302,34 +314,44 @@ bool StepOption(const Option& option, int step) {
 
 // --- Achievement icons -----------------------------------------------------------
 
-// The PNG of an achievement's icon, from the game's XDBF resource.
-std::vector<uint8_t> AchievementIconPng(rex::kernel::TitleRuntime& title, uint32_t image_id) {
+// Calls |use| with the game's title data (its XDBF resource), when it has one.
+template <typename F>
+void WithTitleData(rex::kernel::TitleRuntime& title, F&& use) {
   auto exe = title.GetModuleRegistry().GetExecutable();
   auto* factory = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
   if (!exe || !factory) {
-    return {};
+    return;
   }
   auto module = title.GetObjectTable().Get<rex::kernel::ILoadedModule>(*exe);
   if (!module) {
-    return {};
+    return;
   }
   u32 data = 0, size = 0;
   // X_STATUS: success is 0 and up.
   if (int32_t(module->GetSection(std::format("{:08X}", title.GetTitleID()), &data, &size)) < 0 ||
       !data || !size) {
-    return {};
+    return;
   }
   const uint8_t* bytes = xe::guest_address_space().TranslateVirtual<uint8_t*>(data);
   auto db = factory->OpenXDBF(bytes, size);
   if (!db || !db->IsValid()) {
-    return {};
+    return;
   }
-  const rex::filesystem::XDBFBlock block =
-      db->GetEntry(rex::filesystem::XDBFSection::kImage, image_id);
-  if (!block || !block.size) {
-    return {};
-  }
-  return std::vector<uint8_t>(block.buffer, block.buffer + block.size);
+  use(*db);
+}
+
+// A picture of the game's title data: an achievement's icon (its image ID),
+// or a gamer picture (0x20000 and up).
+std::vector<uint8_t> AchievementIconPng(rex::kernel::TitleRuntime& title, uint32_t image_id) {
+  std::vector<uint8_t> png;
+  WithTitleData(title, [&](const auto& db) {
+    const rex::filesystem::XDBFBlock block =
+        db.GetEntry(rex::filesystem::XDBFSection::kImage, image_id);
+    if (block && block.size) {
+      png.assign(block.buffer, block.buffer + block.size);
+    }
+  });
+  return png;
 }
 
 // Pictures made on demand from PNG bytes; made and dropped in a Draw.
@@ -395,6 +417,17 @@ std::string Clock() {
 
 class Toast;
 
+// What a pop-up tells: an achievement unlocked, an avatar award given, or a
+// gamer picture given.
+struct Notice {
+  enum class Kind { kAchievement, kAvatarAward, kGamerPicture };
+  Kind kind = Kind::kAchievement;
+  rex::Achievement achievement;
+  std::string name;          // the avatar award's, the game's for a gamer picture
+  std::vector<uint8_t> png;  // the avatar award's picture
+  uint32_t image_id = 0;     // a gamer picture's, in the game's title data
+};
+
 struct Shared {
   rex::ui::IUISystem* ui = nullptr;
   rex::kernel::TitleRuntime* title = nullptr;
@@ -402,6 +435,8 @@ struct Shared {
   std::unique_ptr<GuideSettings> settings;
   rex::ScopeGuard unlock_listener;
   Toast* toast = nullptr;  // owned by the UI system
+  std::mutex pending_mutex;
+  std::vector<Notice> pending;  // pop-ups that came before the toast
   std::atomic<bool> want_achievements{false};
   std::atomic<bool> close_requested{false};
   std::atomic<bool> told_game{false};  // XN_SYS_UI is up
@@ -424,7 +459,7 @@ void TellGame(bool up) {
 
 // --- Drawing helpers -------------------------------------------------------------
 
-ImU32 Rgba(int r, int g, int b, float a) {
+ImU32 Rgba(int r, int g, int b, float a = 1.0f) {
   return IM_COL32(r, g, b, int(std::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f));
 }
 
@@ -501,6 +536,7 @@ enum class Do {
   kShowAwards,
   kShowSettings,
   kAvatarEditor,
+  kShowPictures,
   kQuit,
   kVideoOption,
   kSystemOption,
@@ -510,7 +546,7 @@ enum class Do {
 
 // The little white pictures at the right of a row, as the guide had for its
 // friends, messages and the disc tray.
-enum class Pictogram { kNone, kPlay, kTrophy, kShirt, kPerson, kGear, kPower };
+enum class Pictogram { kNone, kPlay, kTrophy, kShirt, kPerson, kGear, kPower, kPicture, kLock };
 
 struct Row {
   std::string label;
@@ -573,6 +609,26 @@ void DrawPictogram(ImDrawList* dl, Pictogram kind, ImVec2 c, float size, ImU32 i
       dl->PathStroke(ink, 0, 0.11f * u);
       dl->AddLine({c.x, c.y - 0.46f * u}, {c.x, c.y - 0.06f * u}, ink, 0.11f * u);
       break;
+    case Pictogram::kPicture: {
+      // A framed portrait: the frame, then a head and shoulders cut off by it.
+      const float half = 0.38f * u, edge = 0.08f * u;
+      dl->AddRect({c.x - half, c.y - half}, {c.x + half, c.y + half}, ink, 0.06f * u, 0, edge);
+      dl->AddCircleFilled({c.x, c.y - 0.06f * u}, 0.13f * u, ink, 16);
+      dl->PushClipRect({c.x - half, c.y - half}, {c.x + half, c.y + half - edge * 0.5f}, true);
+      dl->AddEllipseFilled({c.x, c.y + 0.34f * u}, {0.24f * u, 0.2f * u}, ink, 0.0f, 20);
+      dl->PopClipRect();
+      break;
+    }
+    case Pictogram::kLock:
+      dl->PathArcTo({c.x, c.y - 0.08f * u}, 0.17f * u, 3.14159f, 6.28318f, 14);
+      dl->PathStroke(ink, 0, 0.08f * u);
+      dl->AddLine({c.x - 0.17f * u, c.y - 0.08f * u}, {c.x - 0.17f * u, c.y + 0.02f * u}, ink,
+                  0.08f * u);
+      dl->AddLine({c.x + 0.17f * u, c.y - 0.08f * u}, {c.x + 0.17f * u, c.y + 0.02f * u}, ink,
+                  0.08f * u);
+      dl->AddRectFilled({c.x - 0.28f * u, c.y}, {c.x + 0.28f * u, c.y + 0.38f * u}, ink,
+                        0.05f * u);
+      break;
     default:
       break;
   }
@@ -633,6 +689,22 @@ class Guide final : public rex::ui::DialogBase {
   void OnClose() override {}
 
  private:
+  // The gamer pictures to pick from.
+  struct PickerItem {
+    std::string key;  // empty: the avatar's picture
+    std::vector<uint8_t> png;
+    bool locked = false;
+  };
+  struct PickerSection {
+    std::string title;
+    std::vector<PickerItem> items;
+  };
+  struct Picker {
+    std::vector<PickerSection> sections;
+    int section = 0, item = 0;  // the focus
+    float scroll = 0.0f;        // how far down the grid is, in pixels
+  };
+
   static constexpr double kOpenTime = 0.22;
   static constexpr double kCloseTime = 0.14;
 
@@ -658,6 +730,8 @@ class Guide final : public rex::ui::DialogBase {
         picture_->Set(picture.width, picture.height, picture.rgba.data());
       }
     }
+    picker_.reset();
+    LoadChosenPicture();
     Build();
     blade_ = g.want_achievements.exchange(false) ? kAchievementsBlade : kHome;
     blades_[kHome].focus = 0;
@@ -680,6 +754,8 @@ class Guide final : public rex::ui::DialogBase {
     closing_ = false;
     icons_.Clear();
     picture_.reset();
+    chosen_.reset();
+    picker_.reset();
     TellGame(false);
     if (auto then = std::exchange(after_close_, nullptr)) {
       then();
@@ -753,6 +829,7 @@ class Guide final : public rex::ui::DialogBase {
           add(T("Avatar awards"), std::format("{}/{}", awarded, awards_.size()), Do::kShowAwards,
               Pictogram::kShirt);
         }
+        add(T("Gamer picture"), "", Do::kShowPictures, Pictogram::kPicture);
         add(T("Avatar editor"), "", Do::kAvatarEditor, Pictogram::kPerson);
         add(T("Settings"), "", Do::kShowSettings, Pictogram::kGear);
         add(T("Quit game"), "", Do::kQuit, Pictogram::kPower);
@@ -844,6 +921,8 @@ class Guide final : public rex::ui::DialogBase {
         const int found = dcc::sounds::Found();
         info(T("Console sounds"),
              found ? std::format("{}/{}", found, dcc::sounds::kTotal) : T("Not found"));
+        const size_t pictures = dcc::gamerpic::ConsolePictures().size();
+        info(T("Console pictures"), pictures ? std::to_string(pictures) : T("Missing"));
         std::error_code ec;
         info(T("Avatar parts"),
              std::filesystem::exists(dcc::AvatarPackPath(), ec) ? T("Found") : T("Missing"));
@@ -943,7 +1022,7 @@ class Guide final : public rex::ui::DialogBase {
       Activate();
     } else if ((pressed & rex::hid::kPadB) && !after_key) {
       Back();
-    } else if ((pressed & rex::hid::kPadY) && !confirm_ && detail_ < 0) {
+    } else if ((pressed & rex::hid::kPadY) && !confirm_ && detail_ < 0 && !picker_) {
       AskQuit();
     }
   }
@@ -1020,6 +1099,33 @@ class Guide final : public rex::ui::DialogBase {
         return;
       }
     }
+    if (picker_) {
+      const bool inside = m.x >= picker_view_.x && m.x < picker_view_.z && m.y >= picker_view_.y &&
+                          m.y < picker_view_.w;
+      for (const auto& [section, item, r] : tile_rects_) {
+        if (!inside || m.x < r.x || m.x >= r.z || m.y < r.y || m.y >= r.w) {
+          continue;
+        }
+        if (moved && (picker_->section != section || picker_->item != item)) {
+          picker_->section = section;
+          picker_->item = item;
+          Play(Sound::kFocus);
+        }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+          picker_->section = section;
+          picker_->item = item;
+          Activate();
+          return;
+        }
+      }
+      if (io.MouseWheel != 0) {
+        PickerMove(io.MouseWheel > 0 ? -1 : 1);
+      }
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        Back();
+      }
+      return;
+    }
     if (detail_ < 0) {
       Blade& blade = blades_[blade_];
       for (const auto& [index, r] : row_rects_) {
@@ -1052,6 +1158,10 @@ class Guide final : public rex::ui::DialogBase {
         confirm_->focus = next;
         Play(Sound::kFocus);
       }
+      return;
+    }
+    if (picker_) {
+      PickerMove(dir);
       return;
     }
     Blade& blade = blades_[blade_];
@@ -1094,6 +1204,10 @@ class Guide final : public rex::ui::DialogBase {
   void Side(int dir, bool repeating) {
     if (confirm_) {
       Move(dir);
+      return;
+    }
+    if (picker_) {
+      PickerSide(dir);
       return;
     }
     if (detail_ < 0 && ChangeOption(dir)) {
@@ -1150,6 +1264,7 @@ class Guide final : public rex::ui::DialogBase {
     slide_ = id > blade_ ? 1.0f : -1.0f;
     blade_ = id;
     detail_ = -1;
+    picker_.reset();
     bar_y_ = -1.0f;
     Refresh(id);
     if (sound) {
@@ -1171,6 +1286,10 @@ class Guide final : public rex::ui::DialogBase {
       } else {
         Play(Sound::kBack);
       }
+      return;
+    }
+    if (picker_) {
+      ChoosePicture();
       return;
     }
     Blade& blade = blades_[blade_];
@@ -1213,6 +1332,9 @@ class Guide final : public rex::ui::DialogBase {
           }
         });
         break;
+      case Do::kShowPictures:
+        OpenPicker();
+        break;
       case Do::kQuit:
         AskQuit();
         break;
@@ -1242,7 +1364,151 @@ class Guide final : public rex::ui::DialogBase {
       Play(Sound::kBack);
       return;
     }
+    if (picker_) {
+      picker_.reset();
+      Play(Sound::kBack);
+      return;
+    }
     Close(Now());
+  }
+
+  // --- The gamer pictures ---------------------------------------------------------
+
+  // The profile's gamer picture, for the frame above the panel.
+  void LoadChosenPicture() {
+    chosen_.reset();
+    chosen_key_.clear();
+    dcc::gamerpic::Picture picture;
+    if (!dcc::gamerpic::LoadChosen(dcc::gamerpic::ActiveDir(), &picture)) {
+      return;
+    }
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    if (dcc::ui::DecodePng(picture.png.data(), picture.png.size(), &w, &h, &rgba)) {
+      chosen_ = std::make_unique<Texture>();
+      chosen_->Set(w, h, rgba.data());
+      chosen_key_ = picture.key;
+    }
+  }
+
+  // The pictures to pick from: the avatar's and the console's, then the
+  // game's, locked until the game gives them.
+  void OpenPicker() {
+    Picker picker;
+    PickerSection mine;
+    mine.title = T("Gamer pictures");
+    mine.items.push_back({});  // the avatar's
+    for (const dcc::gamerpic::Picture& p : dcc::gamerpic::ConsolePictures()) {
+      mine.items.push_back({p.key, p.png, false});
+    }
+    picker.sections.push_back(std::move(mine));
+    if (G().title) {
+      const auto owned = dcc::gamerpic::Awarded(dcc::gamerpic::ActiveDir());
+      const uint32_t title_id = G().title->GetTitleID();
+      PickerSection game;
+      game.title = "Doritos Crash Course";
+      WithTitleData(*G().title, [&](const auto& db) {
+        // A gamer picture is image 0x2xxxx (64x64), with 0x1xxxx (32x32).
+        for (uint32_t id = 1; id < 0x100; ++id) {
+          const rex::filesystem::XDBFBlock block =
+              db.GetEntry(rex::filesystem::XDBFSection::kImage, 0x20000u | id);
+          if (!block || !block.size) {
+            continue;
+          }
+          PickerItem item;
+          item.key = dcc::gamerpic::Key(title_id, id);
+          item.png.assign(block.buffer, block.buffer + block.size);
+          item.locked = std::find(owned.begin(), owned.end(), item.key) == owned.end();
+          game.items.push_back(std::move(item));
+        }
+      });
+      if (!game.items.empty()) {
+        picker.sections.push_back(std::move(game));
+      }
+    }
+    // Start on the picture in use.
+    for (size_t sec = 0; sec < picker.sections.size(); ++sec) {
+      for (size_t i = 0; i < picker.sections[sec].items.size(); ++i) {
+        if (picker.sections[sec].items[i].key == chosen_key_) {
+          picker.section = int(sec);
+          picker.item = int(i);
+        }
+      }
+    }
+    picker_ = std::move(picker);
+    Play(Sound::kBladeOpen);
+  }
+
+  void ChoosePicture() {
+    const PickerItem& item = picker_->sections[size_t(picker_->section)].items[size_t(picker_->item)];
+    if (item.locked) {
+      Play(Sound::kInactiveSelect);
+      return;
+    }
+    if (!dcc::gamerpic::Choose(dcc::gamerpic::ActiveDir(), {item.key, item.png})) {
+      Play(Sound::kInactiveSelect);
+      return;
+    }
+    LoadChosenPicture();
+    Play(Sound::kSelect);
+    picker_.reset();
+    Refresh(kHome);
+  }
+
+  void PickerFocus(int section, int item) {
+    if (section == picker_->section && item == picker_->item) {
+      return;
+    }
+    picker_->section = section;
+    picker_->item = item;
+    Play(Sound::kFocus);
+  }
+
+  // Up and down: the same column in the row above or below, into the next
+  // section when the rows end.
+  void PickerMove(int dir) {
+    const Picker& p = *picker_;
+    const int cols = std::max(1, picker_cols_);
+    const int count = int(p.sections[size_t(p.section)].items.size());
+    const int col = p.item % cols;
+    const int row = p.item / cols;
+    if (dir > 0) {
+      if (p.item + cols < count) {
+        PickerFocus(p.section, p.item + cols);
+      } else if ((row + 1) * cols < count) {
+        PickerFocus(p.section, count - 1);  // a short last row
+      } else if (p.section + 1 < int(p.sections.size())) {
+        const int next = int(p.sections[size_t(p.section + 1)].items.size());
+        PickerFocus(p.section + 1, std::min(col, next - 1));
+      }
+    } else {
+      if (row > 0) {
+        PickerFocus(p.section, p.item - cols);
+      } else if (p.section > 0) {
+        const int prev = int(p.sections[size_t(p.section - 1)].items.size());
+        PickerFocus(p.section - 1, std::min((prev - 1) / cols * cols + col, prev - 1));
+      }
+    }
+  }
+
+  // Left and right: the next picture, on into the next section.
+  void PickerSide(int dir) {
+    const Picker& p = *picker_;
+    int section = p.section, item = p.item + dir;
+    if (item < 0) {
+      if (section == 0) {
+        return;
+      }
+      --section;
+      item = int(p.sections[size_t(section)].items.size()) - 1;
+    } else if (item >= int(p.sections[size_t(section)].items.size())) {
+      if (section + 1 >= int(p.sections.size())) {
+        return;
+      }
+      ++section;
+      item = 0;
+    }
+    PickerFocus(section, item);
   }
 
   // --- Painting -----------------------------------------------------------------
@@ -1397,6 +1663,8 @@ class Guide final : public rex::ui::DialogBase {
     alpha_ = content_alpha;
     if (detail_ >= 0) {
       DrawDetail(dl, list0, list1);
+    } else if (picker_) {
+      DrawPicker(dl, list0, list1);
     } else {
       DrawRows(dl, list0, list1);
     }
@@ -1590,6 +1858,144 @@ class Guide final : public rex::ui::DialogBase {
                 description.c_str(), nullptr, b.x - a.x - S(16));
   }
 
+  // The gamer pictures in a grid under their sections' names, the picture in
+  // use marked, the game's locked ones dark with a padlock.
+  void DrawPicker(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    tile_rects_.clear();
+    Picker& p = *picker_;
+    // As many columns of about 54 as fit, then the pictures grown to fill the row.
+    const float gap = S(9), head = S(24), caption = S(24);
+    const float width = b.x - a.x - S(4);
+    const int cols = std::max(1, int((width + gap) / (S(54) + gap)));
+    const float tile = std::min(S(62), (width - float(cols - 1) * gap) / float(cols));
+    picker_cols_ = cols;
+    const ImVec2 v0 = {a.x - S(8), a.y - S(4)};
+    const ImVec2 v1 = {b.x + S(4), b.y - caption};
+    picker_view_ = ImVec4(v0.x, v0.y, v1.x, v1.y);
+
+    // Where each section starts, and where the focused picture is.
+    std::vector<float> starts;
+    float y = 0.0f, focus_top = 0.0f;
+    for (size_t sec = 0; sec < p.sections.size(); ++sec) {
+      starts.push_back(y);
+      const int count = int(p.sections[sec].items.size());
+      if (int(sec) == p.section) {
+        const int row = p.item / cols;
+        focus_top = row == 0 ? y : y + head + float(row) * (tile + gap);
+      }
+      y += head + float((count + cols - 1) / cols) * (tile + gap) + S(4);
+    }
+    const float view = v1.y - a.y;
+    const float most = std::max(0.0f, y - view);
+    const float focus_bottom = starts[size_t(p.section)] + head +
+                               float(p.item / cols + 1) * (tile + gap);
+    float target = std::clamp(p.scroll, 0.0f, most);
+    if (focus_top < target) {
+      target = focus_top;
+    } else if (focus_bottom > target + view) {
+      target = focus_bottom - view;
+    }
+    target = std::clamp(target, 0.0f, most);
+    p.scroll += (target - p.scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
+    if (std::fabs(target - p.scroll) < 0.5f) {
+      p.scroll = target;
+    }
+
+    dl->PushClipRect(v0, v1, true);
+    for (size_t sec = 0; sec < p.sections.size(); ++sec) {
+      const PickerSection& section = p.sections[sec];
+      const float sy = a.y + starts[sec] - p.scroll;
+      const std::string title = fonts_.Fit(true, S(18), section.title, b.x - a.x);
+      dl->AddText(fonts_.Get(true), S(18), {a.x + S(2), sy + S(2)}, C(170, 182, 196),
+                  title.c_str());
+      const float title_w = fonts_.Measure(true, S(18), title.c_str()).x;
+      dl->AddLine({a.x + S(12) + title_w, sy + S(13)}, {b.x - S(2), sy + S(13)},
+                  C(110, 120, 132, 0.6f), std::max(1.0f, S(1)));
+      for (size_t i = 0; i < section.items.size(); ++i) {
+        const PickerItem& item = section.items[i];
+        const ImVec2 t0 = {a.x + S(2) + float(int(i) % cols) * (tile + gap),
+                           sy + head + float(int(i) / cols) * (tile + gap)};
+        const ImVec2 t1 = {t0.x + tile, t0.y + tile};
+        tile_rects_.emplace_back(int(sec), int(i), ImVec4(t0.x, t0.y, t1.x, t1.y));
+        const bool focused = int(sec) == p.section && int(i) == p.item;
+        if (focused) {
+          FocusBar(dl, {t0.x - S(5), t0.y - S(5)}, {t1.x + S(5), t1.y + S(5)});
+        }
+        dl->AddRectFilled({t0.x - S(1), t0.y - S(1)}, {t1.x + S(1), t1.y + S(1)},
+                          C(16, 20, 26, 0.9f));
+        DrawTilePicture(dl, item, t0, t1);
+        if (item.locked) {
+          dl->AddRectFilled(t0, t1, C(10, 12, 16, 0.55f));
+          DrawPictogram(dl, Pictogram::kLock, {(t0.x + t1.x) / 2, (t0.y + t1.y) / 2}, S(30),
+                        C(236, 238, 242));
+        }
+        dl->AddRect(t0, t1, focused ? C(255, 255, 255) : C(150, 160, 172), 0, 0,
+                    std::max(1.0f, S(focused ? 2.0f : 1.0f)));
+        if (item.key == chosen_key_) {
+          // The picture in use: a lime tick in its corner.
+          const ImVec2 c = {t1.x - S(8), t1.y - S(8)};
+          dl->AddCircleFilled(c, S(9), C(20, 30, 8, 0.9f), 16);
+          dl->AddCircleFilled(c, S(7.5f), C(144, 196, 52), 16);
+          dl->PathLineTo({c.x - S(4), c.y});
+          dl->PathLineTo({c.x - S(1), c.y + S(3)});
+          dl->PathLineTo({c.x + S(4.5f), c.y - S(3.5f)});
+          dl->PathStroke(C(255, 255, 255), 0, S(1.8f));
+        }
+      }
+      if (sec == 0 && dcc::gamerpic::ConsolePictures().empty()) {
+        // Only the avatar: how to get the console's pictures.
+        const float x = a.x + S(2) + tile + gap * 2;
+        dl->AddText(fonts_.Get(false), S(17), {x, sy + head + S(4)}, C(196, 204, 214),
+                    T("Run tools/prepare_gamerpics.py for the console's pictures."), nullptr,
+                    b.x - x - S(4));
+      }
+    }
+    dl->PopClipRect();
+
+    // Under the grid, what the focused picture is.
+    const PickerItem& focused = p.sections[size_t(p.section)].items[size_t(p.item)];
+    const char* what = nullptr;
+    if (focused.locked) {
+      what = T("Keep playing to unlock this picture.");
+    } else if (focused.key == chosen_key_) {
+      what = focused.key.empty() ? T("Your avatar") : T("In use");
+    } else if (focused.key.empty()) {
+      what = T("Your avatar");
+    }
+    if (what) {
+      const std::string text = fonts_.Fit(false, S(19), what, b.x - a.x);
+      const ImVec2 ts = fonts_.Measure(false, S(19), text.c_str());
+      dl->AddText(fonts_.Get(false), S(19), {a.x + S(2), b.y - (caption + ts.y) / 2 + S(2)},
+                  C(214, 220, 228), text.c_str());
+    }
+  }
+
+  void DrawTilePicture(ImDrawList* dl, const PickerItem& item, ImVec2 t0, ImVec2 t1) {
+    const ImU32 tint = item.locked ? C(150, 150, 150) : C(255, 255, 255);
+    if (!item.key.empty()) {
+      if (Texture* texture = icons_.Get("g:" + item.key, item.png); texture && texture->ready()) {
+        dl->AddImage(texture->ref(), t0, t1, {0, 0}, {1, 1}, tint);
+        return;
+      }
+      dl->AddRectFilled(t0, t1, C(40, 48, 58));
+      return;
+    }
+    // The avatar's: its head and shoulders, as above the panel.
+    GradientRect(dl, t0, t1, C(104, 112, 122), C(62, 68, 76), 0);
+    if (picture_ && picture_->ready()) {
+      const float w = float(picture_->width()), h = float(std::max(1, picture_->height()));
+      const float u0 = 0.2f, u1 = 0.8f;
+      const float v1 = std::min(1.0f, (u1 - u0) * w / h);
+      dl->AddImage(picture_->ref(), t0, t1, {u0, 0.0f}, {u1, v1}, tint);
+    } else {
+      const float cx = (t0.x + t1.x) / 2, side = t1.x - t0.x;
+      dl->PushClipRect(t0, t1, true);
+      dl->AddCircleFilled({cx, t0.y + side * 0.38f}, side * 0.19f, C(200, 208, 218));
+      dl->AddCircleFilled({cx, t1.y + side * 0.18f}, side * 0.36f, C(200, 208, 218));
+      dl->PopClipRect();
+    }
+  }
+
   // Above the panel: the controller, the player's picture, the clock.
   void DrawTopBar(ImDrawList* dl) {
     const float y = p0_.y - S(21);
@@ -1628,7 +2034,14 @@ class Guide final : public rex::ui::DialogBase {
                       C(16, 18, 22, 0.8f));
     dl->AddRect({pic0.x - S(1), pic0.y - S(1)}, {pic1.x + S(1), pic1.y + S(1)}, C(190, 196, 204),
                 0, 0, std::max(1.0f, S(1)));
-    if (picture_ && picture_->ready()) {
+    if (chosen_ && chosen_->ready()) {
+      // The gamer picture, square in the middle of the frame.
+      const float side = std::min(pic1.x - pic0.x, pic1.y - pic0.y);
+      const ImVec2 q0 = {(pic0.x + pic1.x - side) / 2, (pic0.y + pic1.y - side) / 2};
+      GradientRect(dl, pic0, pic1, C(104, 112, 122), C(62, 68, 76), 0);
+      dl->AddImage(chosen_->ref(), q0, {q0.x + side, q0.y + side}, {0, 0}, {1, 1},
+                   C(255, 255, 255));
+    } else if (picture_ && picture_->ready()) {
       // The picture shows the whole avatar: keep its head and shoulders, as a
       // gamer picture does.
       GradientRect(dl, pic0, pic1, C(104, 112, 122), C(62, 68, 76), 0);
@@ -1670,7 +2083,7 @@ class Guide final : public rex::ui::DialogBase {
       hint('A', FocusedOption() ? T("Change") : T("Select"));
     }
     hint('B', T("Back"));
-    if (detail_ < 0) {
+    if (detail_ < 0 && !picker_) {
       // As the console's guide had Y for its dashboard, Y leaves the game.
       hint('Y', T("Quit game"));
     }
@@ -1718,6 +2131,12 @@ class Guide final : public rex::ui::DialogBase {
   std::map<std::string, std::vector<uint8_t>> pngs_;
   IconCache icons_;
   std::unique_ptr<Texture> picture_;
+  std::unique_ptr<Texture> chosen_;  // the profile's gamer picture, if not its avatar's
+  std::string chosen_key_;
+  std::optional<Picker> picker_;
+  std::vector<std::tuple<int, int, ImVec4>> tile_rects_;  // section, picture, corners
+  ImVec4 picker_view_{};
+  int picker_cols_ = 7;
   std::string gamertag_;
   std::optional<Confirm> confirm_;
   std::array<ImVec4, 2> confirm_rects_{};
@@ -1745,9 +2164,9 @@ class Toast final : public rex::ui::DialogBase {
  public:
   explicit Toast(const Fonts& fonts) : fonts_(fonts) {}
 
-  void Push(const rex::Achievement& achievement) {
+  void Push(Notice notice) {
     std::lock_guard lock(mutex_);
-    queue_.push_back(achievement);
+    queue_.push_back(std::move(notice));
   }
 
   bool NeedsContinuousPaint() const override {
@@ -1768,8 +2187,13 @@ class Toast final : public rex::ui::DialogBase {
       showing_ = true;
       started_ = now;
       icon_.reset();
-      if (G().title) {
-        const std::vector<uint8_t> png = AchievementIconPng(*G().title, current_.image_id);
+      std::vector<uint8_t> png = current_.png;
+      if (current_.kind == Notice::Kind::kAchievement && G().title) {
+        png = AchievementIconPng(*G().title, current_.achievement.image_id);
+      } else if (current_.kind == Notice::Kind::kGamerPicture && G().title) {
+        png = AchievementIconPng(*G().title, current_.image_id);
+      }
+      {
         int w = 0, h = 0;
         std::vector<uint8_t> rgba;
         if (!png.empty() && dcc::ui::DecodePng(png.data(), png.size(), &w, &h, &rgba)) {
@@ -1791,10 +2215,6 @@ class Toast final : public rex::ui::DialogBase {
   }
 
  private:
-  static constexpr float kGrow = 0.25f, kUnroll = 0.35f, kHold = 4.6f, kRollUp = 0.3f,
-                         kShrink = 0.22f;
-  static constexpr float kTotal = kGrow + kUnroll + kHold + kRollUp + kShrink;
-
   // The guide was hidden from outside when a frame went by without it: tell
   // the game the system UI is down.
   void WatchGuide() {
@@ -1803,86 +2223,170 @@ class Toast final : public rex::ui::DialogBase {
     }
   }
 
+  // The console's pop-up: the player's ring with a picture in it, and a
+  // grey pill unrolling from it with two lines of light text. The picture
+  // turns between the achievement's own and a trophy, as the console's turned
+  // between its logo and a trophy.
+  static constexpr float kAppear = 0.55f, kHold = 6.0f, kLeave = 0.45f;
+  static constexpr float kTotal = kAppear + kHold + kLeave;
+
   void Paint(ImDrawList* dl, ImVec2 size, float t) {
     const float s = std::min(size.x / 1280.0f, size.y / 720.0f);
-    // Circle size, bar length and text opacity over time.
-    float circle = 1.0f, unroll = 1.0f, text = 1.0f;
-    const float hold_end = kGrow + kUnroll + kHold;
-    if (t < kGrow) {
-      const float k = t / kGrow;
-      circle = 1.0f + 0.25f * std::sin(k * 3.14159f) * (1.0f - k) + (Ease(k) - 1.0f);
-      unroll = 0.0f;
-      text = 0.0f;
-    } else if (t < kGrow + kUnroll) {
-      unroll = Ease((t - kGrow) / kUnroll);
-      text = std::clamp((t - kGrow - kUnroll * 0.5f) / (kUnroll * 0.5f), 0.0f, 1.0f);
-    } else if (t >= hold_end && t < hold_end + kRollUp) {
-      const float k = (t - hold_end) / kRollUp;
-      unroll = 1.0f - Ease(k);
-      text = std::clamp(1.0f - k * 2.0f, 0.0f, 1.0f);
-    } else if (t >= hold_end + kRollUp) {
-      const float k = (t - hold_end - kRollUp) / kShrink;
-      circle = 1.0f - Ease(k);
-      unroll = 0.0f;
-      text = 0.0f;
+    const float h = 66 * s;           // the pill's height
+    const float ring = h / 2 - 2 * s; // the ring's radius
+    const float fs = 22.5f * s;
+    const char* title = T("Achievement unlocked");
+    std::string text_line = std::format("{}G - {}", current_.achievement.gamerscore,
+                                        current_.achievement.label);
+    if (current_.kind == Notice::Kind::kAvatarAward) {
+      title = T("Avatar award unlocked");
+      text_line = current_.name;
+    } else if (current_.kind == Notice::Kind::kGamerPicture) {
+      title = T("Gamer picture unlocked");
+      text_line = current_.name;
     }
-    const float h = 64 * s;
-    const float d = h * circle;
-    const float full = 440 * s;
-    const float width = h + (full - h) * unroll;
-    const ImVec2 c = {size.x / 2, size.y - 80 * s};
-    const ImVec2 a = {c.x - width / 2, c.y - h / 2};
-    const ImVec2 b = {c.x + width / 2, c.y + h / 2};
+    const std::string line = fonts_.Fit(false, fs, text_line, 560 * s);
+    const ImVec2 t1 = fonts_.Measure(false, fs, title);
+    const ImVec2 t2 = fonts_.Measure(false, fs, line.c_str());
+    const float start = 2 * ring + 4 * s;  // the pill hidden behind the ring
+    const float full = start + 12 * s + std::max(t1.x, t2.x) + h * 0.45f;
+
+    // The ring comes in large, the pill unrolls from it as the ring settles
+    // and the text fades in; then the other way round.
+    float ring_scale = 1.0f, ring_alpha = 1.0f, unroll = 1.0f, text = 1.0f;
+    if (t < kAppear) {
+      const float k = t / kAppear;
+      if (k < 0.35f) {
+        const float q = k / 0.35f;
+        ring_alpha = q;
+        ring_scale = 0.7f + 0.55f * Ease(q);
+        unroll = 0.0f;
+        text = 0.0f;
+      } else {
+        const float q = (k - 0.35f) / 0.65f;
+        ring_scale = 1.25f - 0.25f * Ease(q);
+        unroll = Ease(q);
+        text = std::clamp((q - 0.4f) / 0.6f, 0.0f, 1.0f);
+      }
+    } else if (t > kAppear + kHold) {
+      const float q = std::clamp((t - kAppear - kHold) / kLeave, 0.0f, 1.0f);
+      text = std::clamp(1.0f - q * 2.5f, 0.0f, 1.0f);
+      unroll = 1.0f - Ease(std::clamp((q - 0.1f) / 0.6f, 0.0f, 1.0f));
+      ring_scale = 1.0f - 0.3f * Ease(std::clamp((q - 0.5f) / 0.5f, 0.0f, 1.0f));
+      ring_alpha = 1.0f - std::clamp((q - 0.55f) / 0.45f, 0.0f, 1.0f);
+    }
+    const ImVec2 c = {size.x / 2, size.y - 82 * s};
+    const ImVec2 a = {std::floor(c.x - full / 2), c.y - h / 2};
+    const ImVec2 b = {a.x + start + (full - start) * unroll, c.y + h / 2};
     const ImVec2 dc = {a.x + h / 2, c.y};
+
     if (unroll > 0.0f) {
-      dl->AddRectFilled({a.x, a.y + 3 * s}, {b.x + 2 * s, b.y + 4 * s}, Rgba(0, 0, 0, 0.35f),
+      // A grey pill, a little lighter at the top, with a light grey rim.
+      dl->AddRectFilled({a.x + s, a.y + 3 * s}, {b.x + 2 * s, b.y + 5 * s}, Rgba(0, 0, 0, 0.35f),
                         h / 2);
-      GradientRect(dl, a, b, Rgba(74, 76, 80, 0.94f), Rgba(22, 23, 26, 0.94f), h / 2);
-      // A faint gloss over the top half.
-      dl->AddRectFilledMultiColor({a.x + h * 0.6f, a.y + 3 * s}, {b.x - h * 0.5f, c.y},
-                                  Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.08f),
-                                  Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
-      dl->AddRect(a, b, Rgba(140, 142, 148, 0.9f), h / 2, 0, std::max(1.0f, 1.2f * s));
+      GradientRect(dl, a, b, Rgba(78, 78, 82, 0.93f), Rgba(42, 42, 45, 0.93f), h / 2);
+      const float gloss_end = b.x - h * 0.45f, gloss_fade = b.x - h * 1.1f;
+      if (gloss_fade > a.x + h * 0.6f) {
+        dl->AddRectFilledMultiColor({a.x + h * 0.6f, a.y + 3 * s}, {gloss_fade, c.y - s},
+                                    Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.08f),
+                                    Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
+        dl->AddRectFilledMultiColor({gloss_fade, a.y + 3 * s}, {gloss_end, c.y - s},
+                                    Rgba(255, 255, 255, 0.08f), Rgba(255, 255, 255, 0.0f),
+                                    Rgba(255, 255, 255, 0.0f), Rgba(255, 255, 255, 0.0f));
+      }
+      dl->AddRect(a, b, Rgba(160, 160, 164, 0.95f), h / 2, 0, std::max(1.0f, 1.8f * s));
     }
-    if (d > 1.0f) {
-      // The disc: a green ring holding the achievement's picture.
-      dl->AddCircleFilled(dc, d / 2, Rgba(46, 104, 14, 1.0f), 48);
-      dl->AddCircleFilled(dc, d / 2 - 2 * s, Rgba(120, 190, 46, 1.0f), 48);
-      const float inner = d / 2 - 6 * s;
-      if (inner > 2.0f) {
-        if (icon_ && icon_->ready()) {
-          dl->AddImageRounded(icon_->ref(), {dc.x - inner * 0.72f, dc.y - inner * 0.72f},
-                              {dc.x + inner * 0.72f, dc.y + inner * 0.72f}, {0, 0}, {1, 1},
-                              IM_COL32_WHITE, inner * 0.25f);
-        } else {
-          const ImVec2 ts = fonts_.Measure(true, inner, "G");
-          dl->AddText(fonts_.Get(true), inner, {dc.x - ts.x / 2, dc.y - ts.y / 2},
-                      IM_COL32_WHITE, "G");
+
+    if (ring_alpha > 0.0f) {
+      const float r = ring * ring_scale;
+      const float band = 6.5f * s * ring_scale;
+      const float mid = r - band / 2 - s;
+      dl->AddCircleFilled(dc, r, Rgba(18, 18, 20, ring_alpha), 48);
+      // The four quarters, player 1's (top left) lit green with a glow.
+      constexpr float kQuarter = 1.5708f, kGap = 0.16f;
+      constexpr float kStarts[4] = {3.14159f, 4.71239f, 1.5708f, 0.0f};
+      for (int q = 0; q < 4; ++q) {
+        const float a0 = kStarts[q] + kGap / 2, a1 = kStarts[q] + kQuarter - kGap / 2;
+        if (q == 0) {
+          dl->PathArcTo(dc, mid, a0, a1, 14);
+          dl->PathStroke(Rgba(120, 210, 40, 0.25f * ring_alpha), 0, band * 1.9f);
         }
+        dl->PathArcTo(dc, mid, a0, a1, 14);
+        dl->PathStroke(q == 0 ? Rgba(124, 204, 38, ring_alpha) : Rgba(96, 96, 100, ring_alpha), 0,
+                       band);
+        dl->PathArcTo(dc, mid + band * 0.22f, a0 + 0.05f, a1 - 0.05f, 14);
+        dl->PathStroke(q == 0 ? Rgba(196, 244, 120, 0.7f * ring_alpha)
+                              : Rgba(150, 150, 156, 0.55f * ring_alpha),
+                       0, band * 0.28f);
+      }
+      // The middle: the picture, then a trophy, turning.
+      const float inner = r - band - 2.5f * s;
+      if (inner > 2.0f) {
+        dl->AddCircleFilled(dc, inner, Rgba(12, 12, 14, ring_alpha), 40);
+        float picture = 1.0f;  // how much of the picture shows, against the trophy
+        if (icon_ && icon_->ready()) {
+          const float since = t - kAppear - 0.6f;
+          if (since > 0.0f) {
+            const float phase = std::fmod(since, 2.2f);
+            // The trophy from 0 to 1.1 s, the picture from 1.1 to 2.2, crossfading.
+            picture = phase < 1.1f ? 1.0f - std::clamp(phase / 0.2f, 0.0f, 1.0f) +
+                                         std::clamp((phase - 0.9f) / 0.2f, 0.0f, 1.0f)
+                                   : 1.0f - std::clamp((phase - 2.0f) / 0.2f, 0.0f, 1.0f);
+            picture = std::clamp(picture, 0.0f, 1.0f);
+          }
+          const float half = inner * 0.94f;
+          dl->AddImageRounded(icon_->ref(), {dc.x - half, dc.y - half}, {dc.x + half, dc.y + half},
+                              {0, 0}, {1, 1}, Rgba(255, 255, 255, picture * ring_alpha), half);
+        } else {
+          picture = 0.0f;
+        }
+        if (picture < 1.0f) {
+          const Pictogram kind = current_.kind == Notice::Kind::kAvatarAward    ? Pictogram::kShirt
+                                 : current_.kind == Notice::Kind::kGamerPicture ? Pictogram::kPicture
+                                                                                : Pictogram::kTrophy;
+          DrawPictogram(dl, kind, dc, inner * 1.25f,
+                        Rgba(240, 240, 242, (1.0f - picture) * ring_alpha));
+        }
+        // Glass over the middle.
+        dcc::ui::RadialGradient(dl, {dc.x, dc.y - inner * 0.45f}, {inner * 0.75f, inner * 0.4f},
+                                Rgba(255, 255, 255, 0.22f * ring_alpha),
+                                Rgba(255, 255, 255, 0.0f));
       }
     }
+
     if (text > 0.0f) {
-      const float x = a.x + h + 12 * s;
-      const float room = b.x - x - h / 2;
-      dl->PushClipRect({x, a.y}, {b.x - 8 * s, b.y}, true);
-      const char* title = T("Achievement unlocked");
-      dl->AddText(fonts_.Get(false), 17 * s, {x, a.y + 9 * s}, Rgba(200, 204, 210, text), title);
-      const std::string line = fonts_.Fit(
-          true, 21 * s, std::format("{}G - {}", current_.gamerscore, current_.label), room);
-      dl->AddText(fonts_.Get(true), 21 * s, {x, a.y + 31 * s}, Rgba(255, 255, 255, text),
-                  line.c_str());
+      const float x = dc.x + ring + 10 * s;
+      dl->PushClipRect({x, a.y}, {b.x - h * 0.3f, b.y}, true);
+      const float y1 = std::floor(c.y - t1.y + 1 * s), y2 = std::floor(c.y - 1 * s);
+      const ImU32 shadow = Rgba(0, 0, 0, 0.6f * text);
+      const ImU32 ink = Rgba(228, 228, 232, text);
+      dl->AddText(fonts_.Get(false), fs, {x + s, y1 + s}, shadow, title);
+      dl->AddText(fonts_.Get(false), fs, {x, y1}, ink, title);
+      dl->AddText(fonts_.Get(false), fs, {x + s, y2 + s}, shadow, line.c_str());
+      dl->AddText(fonts_.Get(false), fs, {x, y2}, ink, line.c_str());
       dl->PopClipRect();
     }
   }
 
   Fonts fonts_;
   mutable std::mutex mutex_;
-  std::deque<rex::Achievement> queue_;
-  rex::Achievement current_;
+  std::deque<Notice> queue_;
+  Notice current_;
   bool showing_ = false;
   double started_ = 0;
   std::unique_ptr<Texture> icon_;
 };
+
+// A pop-up, from any thread.
+void Notify(Notice notice) {
+  Shared& g = G();
+  std::lock_guard lock(g.pending_mutex);
+  if (g.toast) {
+    g.toast->Push(std::move(notice));
+  } else {
+    g.pending.push_back(std::move(notice));
+  }
+}
 
 // --- Registration ------------------------------------------------------------------
 
@@ -1953,16 +2457,38 @@ void Attach(rex::kernel::TitleRuntime& title, rex::apu::IAudioSystem& audio) {
     }
     g.ui->GetStyle().metrics.toast_padding = -100000.0f;
     auto toast = std::make_unique<Toast>(dcc::ui::LoadFonts(g.ui->GetFonts()));
-    g.toast = toast.get();
+    {
+      std::lock_guard lock(g.pending_mutex);
+      for (Notice& notice : g.pending) {
+        toast->Push(std::move(notice));
+      }
+      g.pending.clear();
+      g.toast = toast.get();
+    }
     g.ui->AddDialog(std::move(toast));
   });
   g.unlock_listener = title.GetAchievementManager().RegisterNotificationCallback(
       [](const rex::xam::AchievementEvent& event) {
-        Shared& g = G();
-        if (g.toast) {
-          g.toast->Push(event.achievement);
-        }
+        Notice notice;
+        notice.achievement = event.achievement;
+        Notify(std::move(notice));
       });
+  // The avatar items the game gives pop up the same way, as on a console.
+  dcc::avatar_awards::OnGranted([](const dcc::avatar_awards::Award& award) {
+    Notice notice;
+    notice.kind = Notice::Kind::kAvatarAward;
+    notice.name = award.name;
+    notice.png = award.icon;
+    Notify(std::move(notice));
+  });
+  // And the gamer pictures, with their picture from the game's title data.
+  dcc::gamerpic::OnAwarded([](uint32_t /*title_id*/, uint32_t picture_id) {
+    Notice notice;
+    notice.kind = Notice::Kind::kGamerPicture;
+    notice.name = "Doritos Crash Course";
+    notice.image_id = 0x20000u | picture_id;
+    Notify(std::move(notice));
+  });
 }
 
 void Release() {
@@ -1974,7 +2500,12 @@ void Release() {
 
 void Detach() {
   Release();
-  G().toast = nullptr;
+  dcc::avatar_awards::OnGranted(nullptr);
+  dcc::gamerpic::OnAwarded(nullptr);
+  {
+    std::lock_guard lock(G().pending_mutex);
+    G().toast = nullptr;
+  }
   dcc::sounds::Shutdown();
 }
 

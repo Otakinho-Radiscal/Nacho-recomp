@@ -221,19 +221,25 @@ bool IsOwned(uint32_t number) {
   return false;
 }
 
-void Grant(uint32_t number) {
-  const auto award = std::find_if(awards.begin(), awards.end(),
-                                  [&](const Award& a) { return a.award == number; });
-  if (award == awards.end()) {
-    REXLOG_WARN("Avatar awards: the game awarded item {}, which update/AvatarAwards doesn't have",
-                number);
-    return;
-  }
+namespace {
+std::mutex granted_mutex;
+std::function<void(const Award&)> granted_listener;
+}  // namespace
+
+void OnGranted(std::function<void(const Award&)> listener) {
+  std::lock_guard lock(granted_mutex);
+  granted_listener = std::move(listener);
+}
+
+namespace {
+
+// Adds the award to the profile's list; false when it was there already.
+bool Keep(const Award* award) {
   std::lock_guard lock(owned_mutex);
   const std::string text = IdText(award->id.data());
   const auto& owned = ReadOwned();
   if (std::find(owned.begin(), owned.end(), text) != owned.end()) {
-    return;
+    return false;
   }
   const std::filesystem::path path = ActiveAvatarAwardsPath();
   std::error_code ec;
@@ -242,12 +248,36 @@ void Grant(uint32_t number) {
   out << text << '\n';
   if (!out) {
     REXLOG_ERROR("Avatar awards: could not write {}", rex::string::PathToUTF8(path));
-    return;
+    return false;
   }
   owned_ids.push_back(text);
   const Profile* profile = ActiveProfile();
   REXLOG_INFO("Avatar awards: '{}' awarded to {}", award->name,
               profile ? profile->gamertag : std::string("the default profile"));
+  return true;
+}
+
+}  // namespace
+
+void Grant(uint32_t number) {
+  const auto award = std::find_if(awards.begin(), awards.end(),
+                                  [&](const Award& a) { return a.award == number; });
+  if (award == awards.end()) {
+    REXLOG_WARN("Avatar awards: the game awarded item {}, which update/AvatarAwards doesn't have",
+                number);
+    return;
+  }
+  if (!Keep(&*award)) {
+    return;
+  }
+  std::function<void(const Award&)> listener;
+  {
+    std::lock_guard lock(granted_mutex);
+    listener = granted_listener;
+  }
+  if (listener) {
+    listener(*award);
+  }
 }
 
 }  // namespace dcc::avatar_awards

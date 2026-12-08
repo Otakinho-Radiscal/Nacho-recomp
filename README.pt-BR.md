@@ -47,15 +47,18 @@ O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
   com prévia em 3D, e o jogo troca na hora
 - **Perfis**: uma tela "Quem vai jogar?" ao abrir o jogo; cada perfil tem gamertag, XUID, avatar, saves e
   conquistas próprios, e dá para importar perfis do Xbox 360
+- **Imagens do jogador**: cada perfil mostra o avatar ou uma imagem do jogador, escolhida no guia entre as que
+  vinham em todo Xbox 360 (tiradas da sua atualização de sistema) e as duas que o jogo dá, que aparecem num aviso
+  quando você ganha
 - **O guia**: o botão **Guide** do controle (ou **F1**) abre um menu do port no estilo do guia do Xbox 360,
-  com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, o editor de avatar,
+  com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, a imagem do jogador, o editor de avatar,
   configurações de vídeo e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
   o `tools/prepare_sounds.py` o guia toca os sons do próprio console
 - **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
 - **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
-  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem no
-  editor de avatar
+  partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem num
+  aviso quando você ganha e ficam no editor de avatar
 - **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
   quando acaba a comemoração, ou antes se você sair do resultado, então fechar o jogo não perde mais as corridas
   desde a última volta ao menu principal
@@ -111,13 +114,15 @@ Ele carrega o shell de desenvolvedor do Visual Studio, coloca o Clang no PATH e 
 ### 2. Compile o ReXGlue SDK (uma vez)
 
 ```powershell
-git clone --recursive --branch v0.13.0 https://github.com/rexglue/rexglue-sdk.git
-cd rexglue-sdk
-git apply ..\patches\rexglue-sdk\0001-xam-profile-name-and-xuid-settings.patch ..\patches\rexglue-sdk\0002-xam-content-copy-root-name.patch
-cmake --preset win-amd64
-cmake --build out/build/win-amd64 --target install
-cd ..
+.\tools\build_sdk.ps1
 ```
+
+Ele baixa o ReXGlue v0.13.0 em `rexglue-sdk\` (só essa versão, sem o histórico), aplica os patches de
+`patches\rexglue-sdk\` e compila só o que o port usa: a configuração Release, sem os testes do SDK, sem o profiler
+Tracy e sem os arquivos de depuração `.pdb`. Para depurar ou medir o port, `.\tools\build_sdk.ps1 -Full` compila
+também Debug e RelWithDebInfo, com o Tracy e os `.pdb`; demora umas três vezes mais e ocupa umas dez vezes mais.
+`-Prune` apaga a pasta de build do SDK depois de instalar (o port usa a `rexglue-sdk\out\install`), e aí o próximo
+build do SDK começa do zero.
 
 O primeiro patch faz o jogo ver a gamertag e o XUID do perfil escolhido (o ReXGlue tem um perfil "User" fixo).
 O segundo conserta o save com o update: o ReXGlue lia o nome do save depois que o jogo já tinha reaproveitado a
@@ -164,7 +169,8 @@ python tools\import_profile.py "<perfil E000...>" --gamertag "<sua gamertag>"
 ```
 
 A gamertag não dá para ler do pacote (fica no arquivo Account do perfil, que é criptografado), então passe com
-`--gamertag`. Para pular a tela "Quem vai jogar?", defina a variável de ambiente `DCC_PROFILE` com uma gamertag.
+`--gamertag`. A importação traz também a imagem do jogador do perfil; `--picture-only` dá a imagem a um perfil
+importado antes. Para pular a tela "Quem vai jogar?", defina a variável de ambiente `DCC_PROFILE` com uma gamertag.
 
 Para mudar o avatar, aperte **F6** (ou **Back + Y**) durante o jogo. O editor segue o do Xbox 360 (*Minhas
 características*, *Meu estilo*, *Escolha um avatar novo*) e funciona com o controle, o teclado (setas, Enter, Esc,
@@ -183,6 +189,17 @@ Os sons são XMA, então o script precisa do PyAV (`pip install av`) ou do `ffmp
 mudo. No Windows, a Xbox Game Bar pega o botão Guide por padrão: desligue *Abrir a Xbox Game Bar usando este botão
 em um controle* em Configurações → Jogos → Xbox Game Bar, ou use o F1. No guia, LB e RB (ou Page Up e Page Down)
 trocam de lâmina, A seleciona, B volta e Y sai do jogo (depois de perguntar). As configurações mudadas ali ficam salvas no `dcc.toml`.
+
+*Imagem do jogador*, no guia, escolhe o que o perfil mostra em cima do guia e na tela "Quem vai jogar?": o avatar,
+uma das 13 imagens que vinham em todo Xbox 360, ou uma das duas que o jogo dá (bloqueadas até você ganhar). As
+imagens do console vêm da mesma atualização de sistema:
+
+```powershell
+python tools\prepare_gamerpics.py --pacote "<atualização>\$SystemUpdate\su20076000_00000000"
+```
+
+Elas vão para `gamerpics/`. A escolha fica na pasta do perfil (`gamerpic.txt` e `gamerpic.png`), e as imagens que
+o jogo deu ficam em `gamerpics.txt`.
 
 ### 6. Update e a DLC City Lights (opcional)
 
@@ -238,21 +255,22 @@ nacho-recomp/
 │   ├── avatar/             exports XamAvatar* e LDI* (adaptado do Kixenia)
 │   │   └── ui/             editor de avatar (overlay) e renderizador de avatar na CPU
 │   ├── guide/              o guia (botão Guide / F1), os avisos e os sons
-│   ├── profile/            perfis e a tela "Quem vai jogar?"
+│   ├── profile/            perfis, imagens do jogador e a tela "Quem vai jogar?"
 │   ├── ui/                 fontes, texturas, desenho e o controle, usados pelas telas
 │   └── xam/                telas do sistema que o jogo abre (conquistas)
 ├── patches/rexglue-sdk/    patches do SDK (perfis, nomes de save)
 ├── thirdparty/mspack/      libmspack (decodificador LZX)
 ├── thirdparty/stb/         stb_image (decodificador PNG, para as figuras das conquistas e prêmios)
-├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py, prepare_sounds.py
+├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py, prepare_sounds.py, prepare_gamerpics.py, build_sdk.ps1
 ├── re/                     mapa de classes do RTTI, lista de imports, script do Ghidra
 ├── docs/                   notas de engenharia reversa
 ├── dcc_manifest.toml       configuração do codegen do jogo original (uma jump table manual)
 ├── dcc_tu_manifest.toml    configuração do codegen do title update
-└── dev-shell.ps1           terminal de build do Windows
+├── dev-shell.ps1           terminal de build do Windows
+└── .github/workflows/      sdk.yml: monta o SDK com os patches no GitHub e empacota num zip
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
 pelo git.
 
 ## Ferramentas
@@ -266,8 +284,10 @@ pelo git.
 | `tools/callgraph.py generated/default callers <func>` | Mostra quem chama uma função no C++ gerado (`generated/tu` com o update) |
 | `tools/prepare_avatar.py` | Monta a pasta `avatar/` a partir da atualização do sistema e de um perfil |
 | `tools/prepare_sounds.py` | Tira os sons do guia da atualização do sistema para `sounds/` |
+| `tools/prepare_gamerpics.py` | Tira as imagens do jogador do console da atualização do sistema para `gamerpics/` |
 | `tools/import_profile.py` | Transforma um perfil do Xbox 360 num perfil daqui (XUID, avatar, conquistas) |
 | `tools/apply_title_update.py <pacote do TU>` | Aplica o title update no `default.xex` para recompilar (`--revert` desfaz) |
+| `tools/build_sdk.ps1 [-Full] [-Prune]` | Baixa, aplica os patches e compila o ReXGlue SDK (enxuto por padrão) |
 | `re/ghidra_apply_rtti_names.py` | Nomeia as funções virtuais no Ghidra a partir do mapa RTTI |
 
 ## Roadmap
@@ -278,10 +298,14 @@ pelo git.
 - [x] Seletor de perfil (gamertag, XUID, avatar, saves e conquistas por perfil; importar perfis do 360)
 - [x] Editor de avatar (características, estilo, cores, tamanho do corpo, avatares novos, visuais)
 - [x] Title update e a DLC City Lights
-- [ ] Tela dividida com o avatar de cada controle
-- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [x] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
   conquista no mesmo estilo
+- [x] Avisos de prêmio de avatar no estilo do guia
+- [x] Imagens do jogador: as do console e as do jogo, escolhidas no guia e mostradas em "Quem vai jogar?"
+- [ ] Um launcher que prepara os arquivos do jogo, compila o port e abre o jogo, com um build enxuto para PCs mais fracos
+- [ ] Placar local com os melhores tempos
+- [ ] Tela dividida com o avatar de cada controle
+- [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [ ] Melhorias: resolução, widescreen, FPS
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português
@@ -309,8 +333,8 @@ O nacho-recomp é distribuído sob a [GNU GPL v3](LICENSE). O código de terceir
 ### Aviso legal
 
 Este repositório **não contém** arquivos do jogo nem do sistema do Xbox 360: nada de `default.xex`, `data.pak`,
-código gerado pelo recompilador, executáveis compilados, assets de avatar ou sons do console. Você precisa da sua
-própria cópia do Doritos Crash Course e, para os avatares e os sons do guia, da atualização de sistema do 360 e do
+código gerado pelo recompilador, executáveis compilados, assets de avatar, sons do console ou imagens do jogador. Você precisa da sua
+própria cópia do Doritos Crash Course e, para os avatares e os sons e imagens do guia, da atualização de sistema do 360 e do
 seu perfil.
 
 Doritos Crash Course e Doritos pertencem aos seus respectivos donos (Frito-Lay, Microsoft, Wanako Games /
