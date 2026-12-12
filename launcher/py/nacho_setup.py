@@ -8,6 +8,8 @@ can also be run and tested without the window:
   python launcher/py/nacho_setup.py status
   python launcher/py/nacho_setup.py toolchain
   python launcher/py/nacho_setup.py inspect "<a package, or a folder to search>"
+  python launcher/py/nacho_setup.py prepare "<a package, or a folder to search>" [--gamertag NAME]
+  python launcher/py/nacho_setup.py build
   python launcher/py/nacho_setup.py awards
 
 Options, before the command:
@@ -25,7 +27,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 
 The exit code is 0 when it worked.
 """
-import argparse, json, locale, os, re, shutil, subprocess, sys, traceback
+import argparse, importlib.util, json, locale, os, re, shutil, subprocess, sys, tempfile, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -351,6 +353,387 @@ def cmd_inspect(paths, args):
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
+# Running the tools and the build
+# ---------------------------------------------------------------------------
+
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+def run_streamed(command, cwd, env=None, on_line=None):
+    """Runs |command|, every line it prints going to the log, or to |on_line|
+    when it takes it (returns True). Raises SetupError when it fails; its last
+    lines are in the log above."""
+    name = os.path.basename(command[0])
+    if command[0] == sys.executable and len(command) > 4:
+        name = os.path.basename(command[4])  # the tool, not python
+    try:
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   creationflags=NO_WINDOW)
+    except OSError as e:
+        raise SetupError(tr('%s did not start: %s', '%s não abriu: %s') % (name, e))
+    last = []
+    for raw in process.stdout:
+        line = raw.decode('utf-8', 'replace').rstrip()
+        if not line:
+            continue
+        last = (last + [line])[-20:]
+        if not (on_line and on_line(line)):
+            log(line)
+    code = process.wait()
+    if code != 0:
+        if any('permission denied' in l.lower() and 'dcc' in l.lower() for l in last):
+            raise SetupError(tr('dcc.exe is open: close the game and try again.',
+                                'O dcc.exe está aberto: feche o jogo e tente de novo.'))
+        raise SetupError(tr('%s stopped with an error (%d).', '%s parou com um erro (%d).') % (name, code))
+
+
+def run_tool(paths, script, *args):
+    """One of the tools in tools/, as the README runs it, from the port's folder."""
+    run_streamed([sys.executable, '-X', 'utf8', '-u', os.path.join(paths.tools, script), *args],
+                 cwd=paths.root)
+
+
+def rexglue(paths):
+    """The SDK's rexglue program, or None."""
+    exe = os.path.join(paths.sdk, 'bin', 'rexglue' + EXE)
+    return exe if os.path.isfile(exe) else None
+
+
+def make_achievements(paths):
+    """The achievements' names and pictures for the game's screen
+    (assets/metadata), from default.xex. False without the SDK."""
+    exe = rexglue(paths)
+    if not exe:
+        return False
+    run_streamed([exe, 'init', 'achievements', paths.xex, paths.metadata], cwd=paths.root)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Preparing the game's files
+# ---------------------------------------------------------------------------
+
+class Outcome:
+    """What a step did, for the summary: done, skipped (and why) or left out."""
+    def __init__(self):
+        self.lines = []
+        self.done = []
+
+    def did(self, what, how):
+        self.done.append(what)
+        self.lines.append('+ %s: %s' % (what, how))
+        log('+ %s: %s' % (what, how))
+
+    def skipped(self, what, why):
+        self.lines.append('- %s: %s' % (what, why))
+        log('- %s: %s' % (what, why))
+
+
+def prepare_game(paths, item, out):
+    what = tr('The game', 'O jogo')
+    if os.path.isfile(paths.xex):
+        return out.skipped(what, tr('already in assets/', 'já está em assets/'))
+    # Into a folder of its own first, then moved in with default.xex last: a
+    # stop halfway (Cancel) doesn't leave what looks like a game in assets/.
+    partial = os.path.join(paths.root, 'assets.partial')
+    shutil.rmtree(partial, ignore_errors=True)
+    if item['kind'] == 'xex':
+        # Already out of its package: the folder it is in is the game.
+        shutil.copytree(os.path.dirname(item['path']), partial)
+    else:
+        run_tool(paths, 'stfs_extract.py', item['path'], partial)
+    os.makedirs(paths.assets, exist_ok=True)
+    names = sorted(os.listdir(partial), key=lambda n: n.lower() == 'default.xex')
+    for name in names:
+        target = os.path.join(paths.assets, name)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        elif os.path.exists(target):
+            os.remove(target)
+        shutil.move(os.path.join(partial, name), target)
+    shutil.rmtree(partial, ignore_errors=True)
+    out.did(what, tr('extracted to assets/', 'extraído em assets/'))
+
+
+def prepare_title_update(paths, item, out):
+    what = tr('The title update', 'O title update')
+    if os.path.isfile(paths.base_xex):
+        return out.skipped(what, tr('already applied', 'já aplicado'))
+    if not os.path.isfile(paths.xex):
+        return out.skipped(what, tr('the game is needed first', 'precisa do jogo antes'))
+    run_tool(paths, 'apply_title_update.py', item['path'], '--xex', paths.xex,
+             '--update-dir', paths.update)
+    out.did(what, tr('applied to default.xex', 'aplicado no default.xex'))
+
+
+def prepare_dlc(paths, item, out):
+    what = tr('City Lights', 'City Lights')
+    target = os.path.join(paths.dlc, os.path.basename(item['path']))
+    if installed_dlc(paths) or (os.path.isfile(target) and
+                                os.path.getsize(target) == os.path.getsize(item['path'])):
+        return out.skipped(what, tr('already there', 'já está lá'))
+    os.makedirs(paths.dlc, exist_ok=True)
+    shutil.copyfile(item['path'], target)
+    out.did(what, tr('copied to dlc/', 'copiada em dlc/'))
+
+
+def prepare_avatar_parts(paths, item, out):
+    what = tr('The avatar parts', 'As peças de avatar')
+    toc = os.path.join(paths.avatar, 'AvatarAssetPack.toc')
+    if os.path.isfile(toc):
+        return out.skipped(what, tr('already in avatar/', 'já estão em avatar/'))
+    sys.path.insert(0, paths.tools)
+    from prepare_avatar import extract_one, TOC_V2, TOC_V3
+    os.makedirs(paths.avatar, exist_ok=True)
+    if not extract_one(item['path'], 'AvatarAssetPack.toc', toc):
+        raise SetupError(tr('There is no AvatarAssetPack.toc in %s', 'Não tem AvatarAssetPack.toc em %s')
+                         % os.path.basename(item['path']))
+    with open(toc, 'rb') as f:
+        if f.read(16) not in (TOC_V2, TOC_V3):
+            os.remove(toc)
+            raise SetupError(tr('That AvatarAssetPack.toc is of a version the port does not read.',
+                                'Esse AvatarAssetPack.toc é de uma versão que o port não lê.'))
+    out.did(what, tr('in avatar/', 'em avatar/'))
+
+
+def can_decode_xma():
+    """Whether prepare_sounds.py can turn XMA into WAV: PyAV, or ffmpeg."""
+    return importlib.util.find_spec('av') is not None or shutil.which('ffmpeg') is not None
+
+
+def prepare_system_update(paths, item, out):
+    what = tr('Gamer pictures', 'Imagens do jogador')
+    if count_files(paths.gamerpics, '.png'):
+        out.skipped(what, tr('already in gamerpics/', 'já estão em gamerpics/'))
+    else:
+        run_tool(paths, 'prepare_gamerpics.py', '--package', item['path'], '--out', paths.gamerpics)
+        out.did(what, tr('in gamerpics/', 'em gamerpics/'))
+    what = tr('Guide sounds', 'Sons do guia')
+    if count_files(paths.sounds, '.wav'):
+        out.skipped(what, tr('already in sounds/', 'já estão em sounds/'))
+    elif not can_decode_xma():
+        out.skipped(what, tr('they are XMA: they need PyAV (pip install av) or ffmpeg',
+                             'são XMA: precisam do PyAV (pip install av) ou do ffmpeg'))
+    else:
+        run_tool(paths, 'prepare_sounds.py', '--package', item['path'], '--out', paths.sounds)
+        out.did(what, tr('in sounds/', 'em sounds/'))
+
+
+def prepare_awards(paths, out):
+    what = tr('Avatar awards', 'Prêmios de avatar')
+    package = os.path.join(paths.update, 'AvatarAwards')
+    folder = os.path.join(paths.avatar, 'awards')
+    if not os.path.isfile(package):
+        return
+    if count_files(folder, '.strb'):
+        return out.skipped(what, tr('already in avatar/awards/', 'já estão em avatar/awards/'))
+    sys.path.insert(0, paths.tools)
+    from prepare_avatar_awards import prepare
+    items = prepare(package, folder)
+    out.did(what, ', '.join(name for _, name in items))
+
+
+GAMERTAG = re.compile(r'[A-Za-z][A-Za-z0-9 ]{0,14}')
+
+
+def prepare_profile(paths, item, gamertag, out):
+    what = tr('The profile', 'O perfil')
+    gamertag = (gamertag or '').strip()
+    if not gamertag:
+        return out.skipped(what, tr('no gamertag given', 'sem gamertag'))
+    if not GAMERTAG.fullmatch(gamertag):
+        raise SetupError(tr('"%s" can\'t be a gamertag here: 1 to 15 letters, digits and spaces, '
+                            'starting with a letter.',
+                            '"%s" não serve de gamertag aqui: de 1 a 15 letras, números e espaços, '
+                            'começando com uma letra.') % gamertag)
+    folder = os.path.join(paths.profiles, gamertag)
+    if os.path.isfile(os.path.join(folder, 'profile.toml')):
+        return out.skipped(what, tr('%s is already imported', '%s já foi importado') % gamertag)
+    run_tool(paths, 'import_profile.py', item['path'], '--gamertag', gamertag,
+             '--profiles', paths.profiles)
+    # The first one is the player the launcher and the game start with; its
+    # avatar is also the one shown without a profile.
+    last = os.path.join(paths.profiles, 'last.txt')
+    if not os.path.isfile(last):
+        with open(last, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(gamertag + '\n')
+    manifest = os.path.join(folder, 'manifest.bin')
+    fallback = os.path.join(paths.avatar, 'manifest.bin')
+    if os.path.isfile(manifest) and not os.path.isfile(fallback):
+        os.makedirs(paths.avatar, exist_ok=True)
+        shutil.copyfile(manifest, fallback)
+    out.did(what, tr('imported as %s', 'importado como %s') % gamertag)
+
+
+def cmd_prepare(paths, args):
+    """Everything the README's steps 3, 5 and 6 do by hand, for the packages
+    found in a file or folder; what is already done is left as it is."""
+    target = os.path.abspath(args.path)
+    if not os.path.exists(target):
+        raise SetupError(tr('%s does not exist', '%s não existe') % target)
+    step('look', tr('Looking for packages', 'Procurando os pacotes'))
+    found = {}
+    for item in search(target):
+        found.setdefault('game' if item['kind'] == 'xex' else item['kind'], item)
+    if not found:
+        raise SetupError(tr('Nothing the port uses is in %s', 'Nada que o port usa está em %s') % target)
+
+    out = Outcome()
+    steps = []
+    if 'game' in found:
+        steps.append(('game', tr('Extracting the game', 'Extraindo o jogo'),
+                      lambda: prepare_game(paths, found['game'], out)))
+    if 'title_update' in found:
+        steps.append(('title_update', tr('Applying the title update (a few minutes)',
+                                         'Aplicando o title update (alguns minutos)'),
+                      lambda: prepare_title_update(paths, found['title_update'], out)))
+    if 'dlc' in found:
+        steps.append(('dlc', tr('Copying City Lights', 'Copiando a City Lights'),
+                      lambda: prepare_dlc(paths, found['dlc'], out)))
+    if 'avatar_parts' in found:
+        steps.append(('avatar_parts', tr('Taking out the avatar parts', 'Tirando as peças de avatar'),
+                      lambda: prepare_avatar_parts(paths, found['avatar_parts'], out)))
+    if 'system_update' in found:
+        steps.append(('system_update', tr('Taking out the gamer pictures and the guide sounds',
+                                          'Tirando as imagens do jogador e os sons do guia'),
+                      lambda: prepare_system_update(paths, found['system_update'], out)))
+    if 'profile' in found:
+        steps.append(('profile', tr('Importing the profile', 'Importando o perfil'),
+                      lambda: prepare_profile(paths, found['profile'], args.gamertag, out)))
+
+    xex_before = os.path.getmtime(paths.xex) if os.path.isfile(paths.xex) else None
+    for i, (id, title, run) in enumerate(steps):
+        step(id, title)
+        progress(i / len(steps))
+        run()
+    # What comes from what was just done: the awards from the title update,
+    # the achievements from the game's XEX (with the SDK; else the build does it).
+    step('awards', tr('Taking out the avatar awards', 'Tirando os prêmios de avatar'))
+    prepare_awards(paths, out)
+    xex_after = os.path.getmtime(paths.xex) if os.path.isfile(paths.xex) else None
+    if xex_after and (xex_after != xex_before or not os.path.isdir(paths.metadata)):
+        step('achievements', tr('Reading the achievements', 'Lendo as conquistas'))
+        what = tr('The achievements', 'As conquistas')
+        if make_achievements(paths):
+            out.did(what, tr('in assets/metadata/', 'em assets/metadata/'))
+        else:
+            out.skipped(what, tr('when building (it needs the SDK)', 'na compilação (precisa do SDK)'))
+    progress(1.0)
+    emit('result', lines=out.lines, done=out.done, game=os.path.isfile(paths.xex))
+
+
+# ---------------------------------------------------------------------------
+# Building the port
+# ---------------------------------------------------------------------------
+
+# What dev-shell.ps1 takes off the PATH: tools whose cmake says it is "MSYS"
+# and turns the win-* presets off.
+FOREIGN_PATH = re.compile(r'devkitpro|msys|mysys|cygwin|mingw|git\\usr\\bin', re.I)
+
+
+def build_environment():
+    """The environment to build in: on Windows, Visual Studio's x64 developer
+    prompt (VsDevCmd.bat, as dev-shell.ps1 enters it), with its Clang first and
+    MSYS2 and the like off the PATH."""
+    env = dict(os.environ)
+    if not WINDOWS:
+        return env
+    vs = find_visual_studio()
+    if not vs:
+        raise SetupError(tr('Visual Studio with the Clang component was not found.',
+                            'Não achei o Visual Studio com o componente Clang.'))
+    bat = os.path.join(vs, 'Common7', 'Tools', 'VsDevCmd.bat')
+    with tempfile.TemporaryDirectory() as scratch:
+        dump = os.path.join(scratch, 'env.txt')
+        # cmd /u writes what its own commands print (set) as UTF-16, so the
+        # names of folders come through whatever the code page.
+        command = 'cmd /u /s /c ""%s" -arch=amd64 -host_arch=amd64 -no_logo >nul && set > "%s""' % (bat, dump)
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        if not os.path.isfile(dump):
+            raise SetupError(tr('Visual Studio\'s developer prompt did not start.',
+                                'O prompt de desenvolvedor do Visual Studio não abriu.'))
+        with open(dump, 'rb') as f:
+            text = f.read().decode('utf-16-le', 'replace')
+    env = {}
+    for line in text.splitlines():
+        name, sep, value = line.partition('=')
+        if sep and name:
+            env[name] = value
+    path_key = next((k for k in env if k.upper() == 'PATH'), 'Path')
+    entries = [e for e in env.get(path_key, '').split(';') if e and not FOREIGN_PATH.search(e)]
+    llvm = os.path.join(vs, 'VC', 'Tools', 'Llvm', 'x64', 'bin')
+    env[path_key] = ';'.join([llvm] + entries)
+    return env
+
+
+class BuildProgress:
+    """Ninja's [done/total] lines as the launcher's bar, a few times a second,
+    and the build's stages as its steps."""
+    LINE = re.compile(r'^\[(\d+)/(\d+)\]\s*(.*)$')
+
+    def __init__(self):
+        self.stage = None
+        self.shown = 0.0
+
+    def __call__(self, line):
+        m = self.LINE.match(line)
+        if not m:
+            return False  # to the log: CMake's messages, the compiler's warnings and errors
+        done, total, what = int(m.group(1)), int(m.group(2)), m.group(3)
+        stage = ('codegen' if 'recompiled code' in what else
+                 'link' if what.startswith('Linking') else 'compile')
+        if stage != self.stage:
+            self.stage = stage
+            step(stage, {'codegen': tr('Turning the game\'s code into C++', 'Transformando o código do jogo em C++'),
+                         'compile': tr('Compiling', 'Compilando'),
+                         'link': tr('Linking', 'Juntando tudo')}[stage])
+        now = time.monotonic()
+        if now - self.shown > 0.25 or done == total:
+            self.shown = now
+            # The file, not its whole path.
+            name = what.split(' ')[-1].replace('\\', '/').rsplit('/', 1)[-1]
+            progress(done / max(1, total), '[%d/%d] %s' % (done, total, name))
+        return True
+
+
+def cmd_build(paths, args):
+    """The README's step 4: configure with CMake and build the Release
+    configuration with Ninja, in Visual Studio's environment."""
+    step('check', tr('Checking what the build needs', 'Conferindo o que a compilação precisa'))
+    if not os.path.isfile(paths.xex):
+        raise SetupError(tr('The game is not in assets/ yet: look for it in Game files first.',
+                            'O jogo ainda não está em assets/: procure ele em Arquivos do jogo antes.'))
+    if not os.path.isfile(paths.sdk_config()):
+        raise SetupError(tr('The ReXGlue SDK is not built: run tools\\build_sdk.ps1 once.',
+                            'O ReXGlue SDK não está compilado: rode o tools\\build_sdk.ps1 uma vez.'))
+    tools = toolchain()
+    if not tools['ok']:
+        raise SetupError(tr('Missing: %s', 'Falta: %s') % '; '.join(tools['missing']))
+    step('environment', tr('Entering Visual Studio\'s environment', 'Entrando no ambiente do Visual Studio')
+         if WINDOWS else tr('Getting the environment ready', 'Preparando o ambiente'))
+    env = build_environment()
+    if not os.path.isdir(paths.metadata):
+        step('achievements', tr('Reading the achievements', 'Lendo as conquistas'))
+        make_achievements(paths)
+    # Windows looks for a program on this process's PATH, not the one given
+    # to it: the build environment's cmake, by its full path.
+    path = next((v for k, v in env.items() if k.upper() == 'PATH'), None)
+    cmake = shutil.which('cmake', path=path) or 'cmake'
+    step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
+    run_streamed([cmake, '--preset', PRESET], cwd=paths.root, env=env)
+    step('build', tr('Building', 'Compilando'))
+    run_streamed([cmake, '--build', '--preset', PRESET + '-release'], cwd=paths.root, env=env,
+                 on_line=BuildProgress())
+    if not os.path.isfile(paths.exe):
+        raise SetupError(tr('The build ended without %s.', 'A compilação terminou sem o %s.')
+                         % os.path.basename(paths.exe))
+    progress(1.0)
+    emit('result', built=True, exe=paths.exe)
+
+
+# ---------------------------------------------------------------------------
 # The avatar items the game awards
 # ---------------------------------------------------------------------------
 
@@ -373,6 +756,8 @@ COMMANDS = {
     'status': (cmd_status, 'what is ready and what is missing'),
     'toolchain': (cmd_toolchain, 'where the compiler and build tools are'),
     'inspect': (cmd_inspect, 'what the packages in a file or folder are'),
+    'prepare': (cmd_prepare, 'prepares the game\'s files from the packages in a file or folder'),
+    'build': (cmd_build, 'builds the port'),
     'awards': (cmd_awards, 'takes the avatar items the game awards out of the title update'),
 }
 
@@ -385,8 +770,10 @@ def main():
     sub = ap.add_subparsers(dest='command', required=True)
     for name, (_, help) in COMMANDS.items():
         p = sub.add_parser(name, help=help)
-        if name == 'inspect':
+        if name in ('inspect', 'prepare'):
             p.add_argument('path')
+        if name == 'prepare':
+            p.add_argument('--gamertag', help='the gamertag to import a profile with')
     args = ap.parse_args()
     LANG = args.lang or system_language()
     paths = Paths(os.path.abspath(args.root))

@@ -17,7 +17,7 @@
 #include "ui_common.h"
 
 
-int main(int, char**) {
+int main(int argc, char** argv) {
   SDL_SetHint(SDL_HINT_APP_NAME, "nacho-recomp");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "nacho-recomp", SDL_GetError(), nullptr);
@@ -54,6 +54,10 @@ int main(int, char**) {
   nacho::FindSetup(&setup, &setup_error);
   {
     nacho::App app(window, fonts, setup, setup_error);
+    // A folder or package given to it (Open with, a shortcut): looked in at once.
+    if (argc > 1 && setup_error.empty()) {
+      app.LookIn(argv[1]);
+    }
     bool quit = false;
     while (!quit) {
       SDL_Event event;

@@ -195,6 +195,11 @@ const char* App::T(const char* en) const {
        "Para chegar perto: a roda do mouse, os gatilhos, ou cima e baixo."},
       {"Putting the avatar together...", "Montando o avatar..."},
       {"Try on", "Experimentar"},
+      {"Prepare", "Preparar"},
+      {"Preparing the game's files", "Preparando os arquivos do jogo"},
+      {"Profile's gamertag", "Gamertag do perfil"},
+      {"Type it to import the profile, or leave it empty to skip it.",
+       "Digite para importar o perfil, ou deixe vazio para pular."},
       {"Take off", "Tirar"},
       {"Awarded by the game", "Prêmios do jogo"},
       {"This avatar can't be drawn: its parts aren't all in the avatar parts.",
@@ -448,11 +453,77 @@ void App::StartTask(const std::string& title, std::vector<std::string> args) {
   if (task_ && task_->running()) {
     return;
   }
+  CloseDialog();
   dialog_ = std::make_unique<Dialog>();
+  dialog_->command = args.empty() ? "" : args[0];
+  dialog_->source = args.size() > 1 ? args[1] : "";
   dialog_->title = title;
   dialog_->step = T("Working...");
   log_.push_back("== " + title);
   task_ = std::make_unique<Run>(setup_, args);
+}
+
+// A command ended: what A does next, if it worked.
+void App::TaskDone() {
+  Dialog& d = *dialog_;
+  if (!d.ok) {
+    return;
+  }
+  if (d.command == "inspect") {
+    for (const Json& item : d.result["items"].items()) {
+      d.next = Do::kPrepare;
+      if (item["kind"].text() == "profile") {
+        d.asks_gamertag = true;
+      }
+    }
+    if (d.asks_gamertag) {
+      SDL_StartTextInput(window_);
+    }
+  } else if (d.command == "prepare") {
+    if (d.result["game"].boolean()) {
+      d.next = Do::kBuild;
+    }
+  } else if (d.command == "build") {
+    d.next = Do::kPlay;
+  }
+}
+
+void App::CloseDialog() {
+  if (dialog_ && dialog_->asks_gamertag) {
+    SDL_StopTextInput(window_);
+  }
+  dialog_.reset();
+  task_.reset();
+}
+
+// A on a dialog that is done: what comes next, or it closes.
+void App::DialogNext() {
+  Dialog& d = *dialog_;
+  const Do next = d.ok ? d.next : Do::kNothing;
+  if (sounds_) {
+    sounds_->Play(next == Do::kNothing ? Sound::kBack : Sound::kSelect);
+  }
+  switch (next) {
+    case Do::kPrepare: {
+      std::vector<std::string> args = {"prepare", d.source};
+      if (!d.gamertag.empty()) {
+        args.push_back("--gamertag");
+        args.push_back(d.gamertag);
+      }
+      StartTask(T("Preparing the game's files"), std::move(args));
+      break;
+    }
+    case Do::kBuild:
+      StartTask(T("Building"), {"build"});
+      break;
+    case Do::kPlay:
+      CloseDialog();
+      Play();
+      break;
+    default:
+      CloseDialog();
+      break;
+  }
 }
 
 // Takes what the commands said.
@@ -527,6 +598,7 @@ void App::Pump() {
       if (dialog_->ok) {
         dialog_->progress = 1.0f;
       }
+      TaskDone();
       if (sounds_) {
         sounds_->Play(dialog_->ok ? Sound::kNotify : Sound::kInactive);
       }
@@ -542,8 +614,15 @@ void App::Pump() {
     picked.swap(picked_);
   }
   if (!picked.empty()) {
-    StartTask(T("Looking for packages"), {"inspect", picked});
+    LookIn(picked);
   }
+}
+
+void App::LookIn(const std::string& path) {
+  if (!setup_error_.empty() || (task_ && task_->running())) {
+    return;
+  }
+  StartTask(T("Looking for packages"), {"inspect", path});
 }
 
 // --- Input -------------------------------------------------------------------------
@@ -552,6 +631,28 @@ void App::OnEvent(const SDL_Event& event) {
   if (avatars_ && avatars_->closed_at < 0.0 && event.type != SDL_EVENT_GAMEPAD_ADDED) {
     AvatarEvent(event);
     return;
+  }
+  // The gamertag being typed: letters, digits and spaces, 15 at most, a
+  // letter first; Backspace takes one back, and Space types a space.
+  if (dialog_ && dialog_->done && dialog_->asks_gamertag) {
+    std::string& tag = dialog_->gamertag;
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      for (const char* c = event.text.text; *c; ++c) {
+        const bool letter = std::isalpha(uint8_t(*c)) && uint8_t(*c) < 0x80;
+        const bool other = std::isdigit(uint8_t(*c)) || *c == ' ';
+        if (tag.size() < 15 && (letter || (other && !tag.empty()))) {
+          tag += *c;
+        }
+      }
+      return;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN &&
+        (event.key.key == SDLK_BACKSPACE || event.key.key == SDLK_SPACE)) {
+      if (event.key.key == SDLK_BACKSPACE && !tag.empty()) {
+        tag.pop_back();
+      }
+      return;
+    }
   }
   switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
@@ -569,6 +670,11 @@ void App::OnEvent(const SDL_Event& event) {
       break;
     case SDL_EVENT_GAMEPAD_ADDED:
       SDL_OpenGamepad(event.gdevice.which);
+      break;
+    case SDL_EVENT_DROP_FILE:
+      if (event.drop.data) {
+        LookIn(event.drop.data);
+      }
       break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
       auto hold = [&](int x, int y) {
@@ -665,11 +771,7 @@ void App::ChangeTile(int dir) {
 void App::Activate() {
   if (dialog_) {
     if (dialog_->done) {
-      dialog_.reset();
-      task_.reset();
-      if (sounds_) {
-        sounds_->Play(Sound::kBack);
-      }
+      DialogNext();
     }
     return;
   }
@@ -717,7 +819,10 @@ void App::Back() {
       task_->Cancel();
       return;
     }
-    Activate();  // closes it
+    CloseDialog();
+    if (sounds_) {
+      sounds_->Play(Sound::kBack);
+    }
     return;
   }
   Channel& channel = channels_[channel_];
@@ -776,15 +881,29 @@ void App::Mouse() {
   if (avatars_) {
     return;  // AvatarInput
   }
+  auto inside = [&](const ImVec4& r) { return m.x >= r.x && m.x < r.z && m.y >= r.y && m.y < r.w; };
+  // A click on a button the legend or the dialog shows is that button (last
+  // frame's, as drawn; the dialog's are drawn last, over the legend).
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    // Under a dialog, only its own.
+    const auto first = hint_rects_.begin() + std::ptrdiff_t(dialog_ ? std::min(dialog_hints_, hint_rects_.size()) : 0);
+    for (auto it = hint_rects_.rbegin(); it != std::make_reverse_iterator(first); ++it) {
+      if (inside(it->second) && (it->first == 'A' || it->first == 'B')) {
+        if (it->first == 'A') {
+          Activate();
+        } else {
+          Back();
+        }
+        return;
+      }
+    }
+  }
   if (dialog_) {
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      Activate();
-    } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
       Back();
     }
     return;
   }
-  auto inside = [&](const ImVec4& r) { return m.x >= r.x && m.x < r.z && m.y >= r.y && m.y < r.w; };
   for (const auto& [id, r] : channel_rects_) {
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && inside(r)) {
       ChangeChannel(id - channel_);
@@ -1188,6 +1307,7 @@ void App::Frame() {
   }
   alpha_ = open * (1.0f - screen);
   home_rect_ = {0, 0, 0, 0};
+  hint_rects_.clear();
   if (alpha_ > 0.01f) {
     DrawHeader(dl);
     DrawChannels(dl);
@@ -1201,6 +1321,7 @@ void App::Frame() {
     }
   }
   alpha_ = open;
+  dialog_hints_ = hint_rects_.size();
   if (dialog_) {
     DrawDialog(dl, size);
   }
@@ -1694,6 +1815,7 @@ void Bumper(ImDrawList* dl, const dcc::ui::Fonts& fonts, ImVec2 a, ImVec2 b, con
 }  // namespace
 
 void App::Hint(ImDrawList* dl, float* x, float y, char button, const char* text, bool on_light) {
+  const float x0 = *x;
   const float r = S(12);
   if (button == 'L') {
     // LB and RB together.
@@ -1712,6 +1834,7 @@ void App::Hint(ImDrawList* dl, float* x, float y, char button, const char* text,
     dl->AddText(fonts_.Get(true), S(19), {*x + S(1), y - ts.y / 2 + S(1)}, C(0, 0, 0, 0.6f), text);
     dl->AddText(fonts_.Get(true), S(19), {*x, y - ts.y / 2}, C(236, 240, 246), text);
   }
+  hint_rects_.push_back({button, ImVec4(x0, y - S(16), *x + ts.x, y + S(16))});
   *x += ts.x + S(20);
 }
 
@@ -1780,13 +1903,35 @@ void App::DrawDialog(ImDrawList* dl, ImVec2 size) {
       const std::string name = kind != kKinds.end() ? T(kind->second) : item["kind"].text();
       lines.push_back(name + ": " + Utf8(PathFromUtf8(item["path"].text()).filename()));
     }
+  } else if (d.done && d.result["lines"].type() == Json::Type::kArray) {
+    for (const Json& line : d.result["lines"].items()) {  // what prepare did
+      lines.push_back(line.text());
+    }
   } else {
     lines = d.lines;
   }
+  // The gamertag box takes the bottom of the blade.
+  const float box_h = d.done && d.asks_gamertag ? S(84) : 0.0f;
+  if (box_h > 0.0f) {
+    const float by = b.y - S(48) - box_h;
+    dl->AddText(fonts_.Get(true), S(18), {x, by}, C(230, 236, 244), T("Profile's gamertag"));
+    const ImVec2 f0 = {x, by + S(26)}, f1 = {x + S(300), by + S(60)};
+    dl->AddRectFilled(f0, f1, C(244, 246, 250), S(4));
+    dl->AddRect(f0, f1, C(156, 206, 52), S(4), 0, S(2));
+    const float ty = f0.y + (f1.y - f0.y - S(20)) / 2;
+    dl->AddText(fonts_.Get(false), S(20), {f0.x + S(10), ty}, C(30, 34, 40), d.gamertag.c_str());
+    const float caret = f0.x + S(10) + fonts_.Measure(false, S(20), d.gamertag.c_str()).x + S(1);
+    if (std::fmod(Now(), 1.0) < 0.55) {
+      dl->AddRectFilled({caret, ty + S(1)}, {caret + S(2), ty + S(21)}, C(30, 34, 40));
+    }
+    dl->AddText(fonts_.Get(false), S(15), {f1.x + S(14), ty}, C(170, 180, 192),
+                T("Type it to import the profile, or leave it empty to skip it."), nullptr,
+                b.x - S(24) - f1.x - S(14));
+  }
   const float line_h = S(21);
-  const int room = std::max(1, int((b.y - S(52) - y) / line_h));
+  const int room = std::max(1, int((b.y - S(52) - box_h - y) / line_h));
   const size_t first = lines.size() > size_t(room) ? lines.size() - size_t(room) : 0;
-  dl->PushClipRect({x, y}, {x + w, b.y - S(48)}, true);
+  dl->PushClipRect({x, y}, {x + w, b.y - S(48) - box_h}, true);
   for (size_t i = first; i < lines.size(); ++i) {
     dl->AddText(fonts_.Get(false), S(16), {x, y}, C(186, 196, 208),
                 fonts_.Fit(false, S(16), lines[i], w).c_str());
@@ -1795,7 +1940,11 @@ void App::DrawDialog(ImDrawList* dl, ImVec2 size) {
   dl->PopClipRect();
   float hx = x;
   const float hy = b.y - S(24);
-  if (d.done) {
+  if (d.done && d.ok && d.next != Do::kNothing) {
+    const char* next = d.next == Do::kPrepare ? T("Prepare") : d.next == Do::kBuild ? T("Build now") : T("Play");
+    Hint(dl, &hx, hy, 'A', next, false);
+    Hint(dl, &hx, hy, 'B', T("Close"), false);
+  } else if (d.done) {
     Hint(dl, &hx, hy, 'A', T("Close"), false);
   } else {
     Hint(dl, &hx, hy, 'B', T("Cancel"), false);

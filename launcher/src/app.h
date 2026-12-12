@@ -40,15 +40,18 @@ class App {
   App(SDL_Window* window, const dcc::ui::Fonts& fonts, Setup setup, std::string setup_error);
   ~App();
 
-  // A key or a controller's button.
+  // A key or a controller's button; a folder or package dropped on the window.
   void OnEvent(const SDL_Event& event);
+  // Looks for the packages the port uses in |path| (UTF-8), as "Look in a
+  // folder" does.
+  void LookIn(const std::string& path);
   // One frame: what the commands said, the mouse, then the drawing.
   void Frame();
   bool quit() const { return quit_; }
 
  private:
   enum ChannelId { kPlay, kFiles, kBuild, kSystem, kChannelCount };
-  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars };
+  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare };
   enum class Look { kAction, kGame, kStatus };
   enum class State { kNone, kReady, kMissing, kOptional };
   // The tiles that show the player's own pictures, when there are some, in
@@ -71,8 +74,12 @@ class App {
     int focus = 0;
     float scroll = 0.0f;  // the focus, easing
   };
-  // A command running in front, with its progress, or what it found.
+  // A command running in front, with its progress, or what it found. When it
+  // worked, A goes on to what comes next: Prepare after finding packages,
+  // Build after preparing, Play after building.
   struct Dialog {
+    std::string command;  // nacho_setup.py's: inspect, prepare, build
+    std::string source;   // the file or folder inspect looked in
     std::string title;
     std::string step;
     float progress = -1.0f;  // none
@@ -81,6 +88,10 @@ class App {
     Json result;
     bool done = false;
     bool ok = false;
+    Do next = Do::kNothing;
+    // A profile was found: its gamertag, typed in (the package doesn't have it).
+    bool asks_gamertag = false;
+    std::string gamertag;
   };
 
   // An avatar drawn live, a frame at a time: its view, the texture its
@@ -124,6 +135,9 @@ class App {
   void LoadPictures();
   void LoadAvatar();
   void StartTask(const std::string& title, std::vector<std::string> args);
+  void TaskDone();
+  void CloseDialog();
+  void DialogNext();
   void Pump();
 
   // Input.
@@ -225,6 +239,9 @@ class App {
   float scale_ = 1.0f, alpha_ = 1.0f;
   ImVec2 origin_{0, 0};
   std::vector<std::pair<int, ImVec4>> tile_rects_, channel_rects_;
+  // Where each button of the legend and the dialog is drawn, to click.
+  std::vector<std::pair<char, ImVec4>> hint_rects_;
+  size_t dialog_hints_ = 0;  // where the dialog's start in it
 };
 
 }  // namespace nacho
