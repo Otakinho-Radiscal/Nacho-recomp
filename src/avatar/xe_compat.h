@@ -1,6 +1,10 @@
 // Camada de compatibilidade: o código de avatar vem do Kixenia (fork do Xenia,
 // licença BSD, ver LICENSE.kixenia). Aqui ficam as poucas peças do Xenia que
 // ele usa, implementadas em cima do runtime do ReXGlue.
+//
+// Com DCC_AVATAR_STANDALONE (o launcher), sem o ReXGlue: a "memória do
+// guest" é um punhado de blocos do host (avatar_standalone.h) e os logs vão
+// para um callback.
 #pragma once
 
 #include <algorithm>
@@ -11,10 +15,14 @@
 #include <cstring>
 #include <type_traits>
 
+#ifdef DCC_AVATAR_STANDALONE
+#include "avatar_standalone.h"
+#else
 #include <rex/kernel/guest_memory.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
+#endif
 
 // --- asserts ----------------------------------------------------------------
 #ifndef assert_true
@@ -28,10 +36,12 @@
 #endif
 
 // --- logging ----------------------------------------------------------------
+#ifndef DCC_AVATAR_STANDALONE
 #define XELOGE(...) REXLOG_ERROR(__VA_ARGS__)
 #define XELOGW(...) REXLOG_WARN(__VA_ARGS__)
 #define XELOGI(...) REXLOG_INFO(__VA_ARGS__)
 #define XELOGD(...) REXLOG_DEBUG(__VA_ARGS__)
+#endif
 
 // --- tipos e códigos do Xbox ------------------------------------------------
 using X_HRESULT = uint32_t;
@@ -116,10 +126,60 @@ inline bool bit_scan_forward(uint64_t v, uint32_t* out) {
 }
 
 // --- memória do guest (ReXGlue) ---------------------------------------------
+#ifndef DCC_AVATAR_STANDALONE
 // TitleRuntime::GetGuestHeap() devolve o GuestAddressSpace do título (a única
 // base dele é ISystemHeap), que tem TranslateVirtual e LookupHeap públicos.
 inline rex::kernel::GuestAddressSpace& guest_address_space() {
   return static_cast<rex::kernel::GuestAddressSpace&>(REX_RUNTIME()->GetGuestHeap());
 }
+
+// O que o código de avatar usa dela, nas duas versões.
+inline uint8_t* GuestPointer(uint32_t address) {
+  return guest_address_space().TranslateVirtual<uint8_t*>(address);
+}
+inline uint32_t GuestAlloc(uint32_t size, uint32_t alignment) {
+  return guest_address_space().SystemHeapAlloc(size, alignment);
+}
+inline void GuestFree(uint32_t address) { guest_address_space().SystemHeapFree(address); }
+
+// Depois de escrever na memória do guest pelo host: dispara os callbacks da
+// memória física no trecho, para a GPU largar o que guardou dele.
+inline void GuestWritten(uint32_t address, uint32_t length) {
+  if (!address || !length) {
+    return;
+  }
+  auto* heap = guest_address_space().LookupHeap(address);
+  if (heap && heap->GetHeapType() == rex::kernel::HeapType::kGuestPhysical) {
+    static_cast<rex::kernel::PhysicalHeap*>(heap)->TriggerCallbacks(address, length, true, true,
+                                                                     true);
+  }
+}
+
+// Se [address, address + size) é memória do guest alocada e legível: um
+// endereço guardado num manifest pode apontar para o que já se foi.
+inline bool GuestReadable(uint32_t address, uint32_t size) {
+  if (!size || uint64_t(address) + size > 0x100000000ull) {
+    return false;
+  }
+  auto& space = guest_address_space();
+  auto* heap = space.LookupHeap(address);
+  if (!heap) {
+    return false;
+  }
+  const uint32_t page = heap->GetPageSize();
+  const uint32_t last = address + size - 1;
+  for (uint64_t at = address & ~uint64_t(page - 1); at <= last; at += page) {
+    if (space.LookupHeap(uint32_t(at)) != heap) {
+      return false;
+    }
+    uint32_t protect = 0;
+    if (!heap->QueryProtect(uint32_t(at), &protect) ||
+        !(protect & rex::kernel::kMemoryProtectRead)) {
+      return false;
+    }
+  }
+  return true;
+}
+#endif
 
 }  // namespace xe

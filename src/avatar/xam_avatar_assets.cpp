@@ -151,48 +151,15 @@ AssetPack asset_pack;
 
 uint32_t load_be32(const uint8_t* p) { return xe::load_and_swap<uint32_t>(p); }
 
-uint8_t* TranslateVirtual(uint32_t address) {
-  return xe::guest_address_space().TranslateVirtual<uint8_t*>(address);
-}
+uint8_t* TranslateVirtual(uint32_t address) { return xe::GuestPointer(address); }
 
 // After writing guest memory from the host: raises the physical memory
 // callbacks for the range, so the GPU drops what it cached of it.
-void NotifyHostWrite(uint32_t address, uint32_t length) {
-  if (!address || !length) {
-    return;
-  }
-  auto* heap = xe::guest_address_space().LookupHeap(address);
-  if (heap && heap->GetHeapType() == rex::kernel::HeapType::kGuestPhysical) {
-    static_cast<rex::kernel::PhysicalHeap*>(heap)->TriggerCallbacks(
-        address, length, true, true, true);
-  }
-}
+void NotifyHostWrite(uint32_t address, uint32_t length) { xe::GuestWritten(address, length); }
 
 // Whether [address, address + size) is committed, readable guest memory:
 // what a guest address kept in a manifest points at may be long gone.
-bool GuestRangeReadable(uint32_t address, uint32_t size) {
-  if (!size || uint64_t(address) + size > 0x100000000ull) {
-    return false;
-  }
-  auto& space = xe::guest_address_space();
-  auto* heap = space.LookupHeap(address);
-  if (!heap) {
-    return false;
-  }
-  const uint32_t page = heap->GetPageSize();
-  const uint32_t last = address + size - 1;
-  for (uint64_t at = address & ~uint64_t(page - 1); at <= last; at += page) {
-    if (space.LookupHeap(uint32_t(at)) != heap) {
-      return false;
-    }
-    uint32_t protect = 0;
-    if (!heap->QueryProtect(uint32_t(at), &protect) ||
-        !(protect & rex::kernel::kMemoryProtectRead)) {
-      return false;
-    }
-  }
-  return true;
-}
+bool GuestRangeReadable(uint32_t address, uint32_t size) { return xe::GuestReadable(address, size); }
 
 bool IsNullId(const uint8_t* id) {
   for (uint32_t i = 0; i < 16; ++i) {
@@ -3076,7 +3043,6 @@ bool BuildHostAvatar(const uint8_t* manifest, HostAvatar* out,
       coordinate_mode = mode;
     }
   } restore{saved_version, saved_skinning, saved_mode};
-  auto& memory = REX_RUNTIME()->GetGuestHeap();
   // A prop with a skeleton (0x1000) is built too, for its animation.
   const uint8_t* prop_record = nullptr;
   for (uint32_t i = 0, n = CountManifestParts(manifest); i < n; ++i) {
@@ -3094,8 +3060,8 @@ bool BuildHostAvatar(const uint8_t* manifest, HostAvatar* out,
   } clear_props;
   uint32_t result_size = 0, gpu_size = 0;
   GetAssetsResultSize(kAllComponents, &result_size, &gpu_size);
-  const uint32_t result = memory.SystemHeapAlloc(result_size, 0x10);
-  const uint32_t gpu = memory.SystemHeapAlloc(gpu_size, 0x1000);
+  const uint32_t result = xe::GuestAlloc(result_size, 0x10);
+  const uint32_t gpu = xe::GuestAlloc(gpu_size, 0x1000);
   bool ok = false;
   if (result && gpu) {
     std::array<uint8_t, kManifestSize> copy;
@@ -3267,10 +3233,10 @@ bool BuildHostAvatar(const uint8_t* manifest, HostAvatar* out,
     }
   }
   if (result) {
-    memory.SystemHeapFree(result);
+    xe::GuestFree(result);
   }
   if (gpu) {
-    memory.SystemHeapFree(gpu);
+    xe::GuestFree(gpu);
   }
   return ok && !out->meshes.empty();
 }

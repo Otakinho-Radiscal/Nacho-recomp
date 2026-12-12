@@ -41,6 +41,13 @@ class Texture {
 
   // RGBA with straight alpha, |width| x |height|.
   void Set(int width, int height, const uint8_t* rgba);
+  // For a picture redrawn every frame at sizes that change: Reserve makes
+  // the texture once, |width| x |height| and clear; SetPart then redraws its
+  // top left corner with a picture no bigger than that (cut if it is), and
+  // part() is how far across and down the picture reaches, for the UVs.
+  void Reserve(int width, int height);
+  void SetPart(int width, int height, const uint8_t* rgba);
+  ImVec2 part() const { return part_; }
   bool ready() const { return ready_; }
   void Clear() { ready_ = false; }
   ImTextureRef ref() { return data_.GetTexRef(); }
@@ -48,8 +55,12 @@ class Texture {
   int height() const { return data_.Height; }
 
  private:
+  // Uploads all of it, or the top left |width| x |height|.
+  void Upload(int width, int height);
+
   ImTextureData data_;
   bool ready_ = false;
+  ImVec2 part_{1, 1};
 };
 
 // Decodes a PNG into RGBA with straight alpha. False when it isn't one.

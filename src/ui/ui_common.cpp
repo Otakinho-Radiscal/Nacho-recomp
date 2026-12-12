@@ -144,9 +144,51 @@ void Texture::Set(int width, int height, const uint8_t* rgba) {
     data_.Pixels = static_cast<unsigned char*>(IM_ALLOC(bytes));
   }
   std::memcpy(data_.Pixels, rgba, bytes);
+  part_ = {1, 1};
+  Upload(width, height);
+}
+
+void Texture::Reserve(int width, int height) {
+  if (width <= 0 || height <= 0 || (data_.Pixels && data_.Width == width && data_.Height == height)) {
+    return;
+  }
+  data_.DestroyPixels();
+  data_.Format = ImTextureFormat_RGBA32;
+  data_.BytesPerPixel = 4;
+  data_.Width = width;
+  data_.Height = height;
+  const size_t bytes = size_t(width) * height * 4;
+  data_.Pixels = static_cast<unsigned char*>(IM_ALLOC(bytes));
+  std::memset(data_.Pixels, 0, bytes);
+  part_ = {0, 0};
+  Upload(width, height);
+  ready_ = false;  // nothing in it yet
+}
+
+void Texture::SetPart(int width, int height, const uint8_t* rgba) {
+  if (!data_.Pixels || width <= 0 || height <= 0 || !rgba) {
+    return;
+  }
+  const int w = std::min(width, data_.Width), h = std::min(height, data_.Height);
+  for (int y = 0; y < h; ++y) {
+    std::memcpy(data_.Pixels + size_t(y) * data_.Width * 4, rgba + size_t(y) * width * 4, size_t(w) * 4);
+  }
+  part_ = {float(w) / float(data_.Width), float(h) / float(data_.Height)};
+  Upload(w, h);
+}
+
+void Texture::Upload(int width, int height) {
   data_.UseColors = true;
-  data_.SetStatus(data_.TexID == ImTextureID_Invalid ? ImTextureStatus_WantCreate
-                                                     : ImTextureStatus_WantUpdates);
+  if (data_.TexID == ImTextureID_Invalid) {
+    data_.SetStatus(ImTextureStatus_WantCreate);
+  } else {
+    // What changed, for the backends that upload only that (SDL's renderer).
+    const ImTextureRect rect = {0, 0, (unsigned short)width, (unsigned short)height};
+    data_.UpdateRect = rect;
+    data_.Updates.resize(0);
+    data_.Updates.push_back(rect);
+    data_.SetStatus(ImTextureStatus_WantUpdates);
+  }
   ready_ = true;
 }
 
