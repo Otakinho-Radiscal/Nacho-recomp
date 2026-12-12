@@ -61,6 +61,7 @@
 #include "../profile/gamer_picture.h"
 #include "../profile/profile_store.h"
 #include "../ui/game_pad.h"
+#include "../ui/guide_look.h"
 #include "../ui/ui_common.h"
 #include "guide_sounds.h"
 
@@ -457,73 +458,14 @@ void TellGame(bool up) {
   g.title->GetNotificationBroadcaster().BroadcastNotification(0x00000009, up ? 1 : 0);
 }
 
-// --- Drawing helpers -------------------------------------------------------------
+// --- Drawing helpers: the guide's look, shared with the launcher -----------------
 
-ImU32 Rgba(int r, int g, int b, float a = 1.0f) {
-  return IM_COL32(r, g, b, int(std::clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f));
-}
-
-// A rounded rectangle with a vertical gradient.
-void GradientRect(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 top, ImU32 bottom, float rounding,
-                  ImDrawFlags flags = 0) {
-  const int start = dl->VtxBuffer.Size;
-  dl->AddRectFilled(a, b, top, rounding, flags);
-  ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, {a.x, a.y},
-                                                {a.x, b.y}, top, bottom);
-}
-
-// Text turned a quarter clockwise around |center|: it reads top to bottom.
-void VerticalText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 colour,
-                  const char* text) {
-  const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-  const int start = dl->VtxBuffer.Size;
-  dl->PushClipRectFullScreen();
-  dl->AddText(font, size, {std::floor(center.x - ts.x / 2), std::floor(center.y - ts.y / 2)},
-              colour, text);
-  dl->PopClipRect();
-  for (int i = start; i < dl->VtxBuffer.Size; ++i) {
-    ImVec2& p = dl->VtxBuffer[i].pos;
-    const float dx = p.x - center.x;
-    const float dy = p.y - center.y;
-    p = {center.x - dy, center.y + dx};
-  }
-}
-
-// A controller's face button as the guide drew them: a glassy coloured dome
-// with a dark rim, light gathering at its top and bottom, and its letter
-// pressed into it.
-void ButtonGlyph(ImDrawList* dl, const Fonts& fonts, ImVec2 c, float r, char letter, float alpha) {
-  float cr = 156, cg = 204, cb = 38;  // A
-  switch (letter) {
-    case 'B': cr = 202, cg = 38, cb = 54; break;
-    case 'X': cr = 44, cg = 116, cb = 226; break;
-    case 'Y': cr = 240, cg = 210, cb = 28; break;
-    default: break;
-  }
-  auto shade = [&](float k, float a = 1.0f) {
-    return Rgba(int(std::min(255.0f, cr * k)), int(std::min(255.0f, cg * k)),
-                int(std::min(255.0f, cb * k)), a * alpha);
-  };
-  // Its shadow, a thin rim, then the dome, bright almost to the edge.
-  dl->AddCircleFilled({c.x, c.y + r * 0.12f}, r * 1.05f, Rgba(0, 0, 0, 0.45f * alpha), 32);
-  dl->AddCircleFilled(c, r, shade(0.45f), 32);
-  dcc::ui::RadialGradient(dl, c, {r * 0.9f, r * 0.9f}, shade(1.22f), shade(0.82f));
-  // Light through the bottom of the glass, and a gloss across the top.
-  dcc::ui::RadialGradient(dl, {c.x, c.y + r * 0.45f}, {r * 0.6f, r * 0.32f}, shade(1.45f, 0.55f),
-                          shade(1.2f, 0.0f));
-  dcc::ui::RadialGradient(dl, {c.x, c.y - r * 0.48f}, {r * 0.62f, r * 0.34f},
-                          Rgba(255, 255, 255, 0.5f * alpha), Rgba(255, 255, 255, 0.0f));
-  // The letter, pressed in and in a tone of the button: dark on A, X and Y,
-  // light on B.
-  const char text[2] = {letter, 0};
-  const float size = r * 1.45f;
-  const ImVec2 ts = fonts.Measure(false, size, text);
-  const ImVec2 at = {std::floor(c.x - ts.x / 2), std::floor(c.y - ts.y / 2)};
-  const ImU32 ink = letter == 'B' ? Rgba(255, 178, 178, 0.9f * alpha) : shade(0.48f, 0.9f);
-  const ImU32 edge = letter == 'B' ? shade(0.55f, 0.6f) : shade(1.5f, 0.5f);
-  dl->AddText(fonts.Get(false), size, {at.x, at.y + std::max(1.0f, r * 0.08f)}, edge, text);
-  dl->AddText(fonts.Get(false), size, at, ink, text);
-}
+using dcc::ui::ButtonGlyph;
+using dcc::ui::DrawPictogram;
+using dcc::ui::GradientRect;
+using dcc::ui::Pictogram;
+using dcc::ui::Rgba;
+using dcc::ui::VerticalText;
 
 // --- The guide -------------------------------------------------------------------
 
@@ -546,7 +488,6 @@ enum class Do {
 
 // The little white pictures at the right of a row, as the guide had for its
 // friends, messages and the disc tray.
-enum class Pictogram { kNone, kPlay, kTrophy, kShirt, kPerson, kGear, kPower, kPicture, kLock };
 
 struct Row {
   std::string label;
@@ -559,80 +500,6 @@ struct Row {
   Pictogram pictogram = Pictogram::kNone;
 };
 
-// Draws a pictogram |size| tall around |c|.
-void DrawPictogram(ImDrawList* dl, Pictogram kind, ImVec2 c, float size, ImU32 ink) {
-  const float u = size;
-  switch (kind) {
-    case Pictogram::kPlay:
-      dl->AddTriangleFilled({c.x - 0.28f * u, c.y - 0.36f * u}, {c.x + 0.36f * u, c.y},
-                            {c.x - 0.28f * u, c.y + 0.36f * u}, ink);
-      break;
-    case Pictogram::kTrophy:
-      dl->AddRectFilled({c.x - 0.32f * u, c.y - 0.44f * u}, {c.x + 0.32f * u, c.y - 0.02f * u}, ink,
-                        0.3f * u, ImDrawFlags_RoundCornersBottom);
-      dl->AddCircle({c.x - 0.36f * u, c.y - 0.26f * u}, 0.13f * u, ink, 12, 0.08f * u);
-      dl->AddCircle({c.x + 0.36f * u, c.y - 0.26f * u}, 0.13f * u, ink, 12, 0.08f * u);
-      dl->AddRectFilled({c.x - 0.07f * u, c.y - 0.04f * u}, {c.x + 0.07f * u, c.y + 0.24f * u}, ink);
-      dl->AddRectFilled({c.x - 0.26f * u, c.y + 0.24f * u}, {c.x + 0.26f * u, c.y + 0.38f * u}, ink,
-                        0.04f * u);
-      break;
-    case Pictogram::kShirt:
-      // The body, the shoulders and each sleeve (the shirt isn't convex).
-      dl->AddRectFilled({c.x - 0.26f * u, c.y - 0.33f * u}, {c.x + 0.26f * u, c.y + 0.40f * u}, ink);
-      dl->AddQuadFilled({c.x - 0.14f * u, c.y - 0.40f * u}, {c.x - 0.48f * u, c.y - 0.22f * u},
-                        {c.x - 0.36f * u, c.y + 0.00f * u}, {c.x - 0.20f * u, c.y - 0.10f * u},
-                        ink);
-      dl->AddQuadFilled({c.x + 0.14f * u, c.y - 0.40f * u}, {c.x + 0.20f * u, c.y - 0.10f * u},
-                        {c.x + 0.36f * u, c.y + 0.00f * u}, {c.x + 0.48f * u, c.y - 0.22f * u},
-                        ink);
-      dl->AddRectFilled({c.x - 0.14f * u, c.y - 0.40f * u}, {c.x + 0.14f * u, c.y - 0.30f * u}, ink);
-      break;
-    case Pictogram::kPerson:
-      dl->AddCircleFilled({c.x, c.y - 0.2f * u}, 0.18f * u, ink, 20);
-      dl->PathArcTo({c.x, c.y + 0.42f * u}, 0.38f * u, 3.14159f, 6.28318f, 20);
-      dl->PathFillConvex(ink);
-      break;
-    case Pictogram::kGear:
-      for (int i = 0; i < 8; ++i) {
-        const float a = float(i) * 0.785398f;
-        const float ca = std::cos(a), sa = std::sin(a);
-        auto at = [&](float along, float across) {
-          return ImVec2{c.x + ca * along - sa * across, c.y + sa * along + ca * across};
-        };
-        dl->AddQuadFilled(at(0.26f * u, -0.08f * u), at(0.44f * u, -0.06f * u),
-                          at(0.44f * u, 0.06f * u), at(0.26f * u, 0.08f * u), ink);
-      }
-      dl->AddCircle(c, 0.24f * u, ink, 24, 0.14f * u);
-      break;
-    case Pictogram::kPower:
-      dl->PathArcTo(c, 0.32f * u, -1.5708f + 0.7f, 4.7124f - 0.7f, 24);
-      dl->PathStroke(ink, 0, 0.11f * u);
-      dl->AddLine({c.x, c.y - 0.46f * u}, {c.x, c.y - 0.06f * u}, ink, 0.11f * u);
-      break;
-    case Pictogram::kPicture: {
-      // A framed portrait: the frame, then a head and shoulders cut off by it.
-      const float half = 0.38f * u, edge = 0.08f * u;
-      dl->AddRect({c.x - half, c.y - half}, {c.x + half, c.y + half}, ink, 0.06f * u, 0, edge);
-      dl->AddCircleFilled({c.x, c.y - 0.06f * u}, 0.13f * u, ink, 16);
-      dl->PushClipRect({c.x - half, c.y - half}, {c.x + half, c.y + half - edge * 0.5f}, true);
-      dl->AddEllipseFilled({c.x, c.y + 0.34f * u}, {0.24f * u, 0.2f * u}, ink, 0.0f, 20);
-      dl->PopClipRect();
-      break;
-    }
-    case Pictogram::kLock:
-      dl->PathArcTo({c.x, c.y - 0.08f * u}, 0.17f * u, 3.14159f, 6.28318f, 14);
-      dl->PathStroke(ink, 0, 0.08f * u);
-      dl->AddLine({c.x - 0.17f * u, c.y - 0.08f * u}, {c.x - 0.17f * u, c.y + 0.02f * u}, ink,
-                  0.08f * u);
-      dl->AddLine({c.x + 0.17f * u, c.y - 0.08f * u}, {c.x + 0.17f * u, c.y + 0.02f * u}, ink,
-                  0.08f * u);
-      dl->AddRectFilled({c.x - 0.28f * u, c.y}, {c.x + 0.28f * u, c.y + 0.38f * u}, ink,
-                        0.05f * u);
-      break;
-    default:
-      break;
-  }
-}
 
 
 struct Blade {
@@ -1517,6 +1384,8 @@ class Guide final : public rex::ui::DialogBase {
 
   ImU32 C(int r, int g, int b, float a = 1.0f) const { return Rgba(r, g, b, a * alpha_); }
 
+  dcc::ui::Pen Pen() const { return {scale_, alpha_}; }
+
   void Paint(ImGuiIO& io, double now) {
     const ImVec2 size = io.DisplaySize;
     float open = Ease(float((now - opened_at_) / kOpenTime));
@@ -1555,10 +1424,8 @@ class Guide final : public rex::ui::DialogBase {
     ImGui::PopStyleVar(2);
   }
 
-  // The other blades, as cards stacked behind the panel on both sides.
   // The other blades, as pages fanned out behind the panel on both sides:
-  // each one further back is a little shorter, its outer edge bows out, its
-  // corners are rounded, and it darkens where it goes under the nearer one.
+  // each one further back is a little shorter and reaches further out.
   void DrawCards(ImDrawList* dl) {
     card_rects_.clear();
     const float w = S(39);
@@ -1567,45 +1434,9 @@ class Guide final : public rex::ui::DialogBase {
       const float inset = S(7) + S(7) * float(slot) * fan_;
       const float outer = left ? p0_.x - reach : p1_.x + reach;
       const float inner = left ? outer + w + S(12) : outer - w - S(12);
-      const float y0 = p0_.y + inset, y1 = p1_.y - inset;
-      const float r = S(7), bulge = S(4);
-      const float dir = left ? -1.0f : 1.0f;  // outwards
-      // Clockwise on screen, as filling wants.
-      auto outline = [&] {
-        if (left) {
-          dl->PathLineTo({inner, y1});
-          dl->PathArcTo({outer + r, y1 - r}, r, 1.5708f, 3.14159f, 8);
-          dl->PathBezierQuadraticCurveTo({outer + dir * bulge, (y0 + y1) / 2}, {outer, y0 + r}, 12);
-          dl->PathArcTo({outer + r, y0 + r}, r, 3.14159f, 4.71239f, 8);
-          dl->PathLineTo({inner, y0});
-        } else {
-          dl->PathLineTo({inner, y0});
-          dl->PathArcTo({outer - r, y0 + r}, r, -1.5708f, 0.0f, 8);
-          dl->PathBezierQuadraticCurveTo({outer + dir * bulge, (y0 + y1) / 2}, {outer, y1 - r}, 12);
-          dl->PathArcTo({outer - r, y1 - r}, r, 0.0f, 1.5708f, 8);
-          dl->PathLineTo({inner, y1});
-        }
-      };
-      // A shadow on what lies behind.
-      dl->AddRectFilled({std::min(outer, inner) - S(2), y0 + S(3)},
-                        {std::max(outer, inner) + S(2), y1 + S(4)}, C(0, 0, 0, 0.25f), r);
-      const int start = dl->VtxBuffer.Size;
-      outline();
-      dl->PathFillConvex(C(236, 236, 238));
-      // Light at the outer edge, darker towards the fold under the nearer page.
-      ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, {outer, 0},
-                                                    {inner, 0}, C(242, 242, 244),
-                                                    C(176, 178, 182));
-      outline();
-      dl->PathStroke(C(112, 114, 120), ImDrawFlags_Closed, std::max(1.0f, S(1.3f)));
-      // A highlight down the outer edge.
-      dl->AddLine({outer - dir * S(3), y0 + r}, {outer - dir * S(3), y1 - r},
-                  C(255, 255, 255, 0.55f), std::max(1.0f, S(1)));
-      const float vx0 = left ? outer : outer - w;
-      const float vx1 = left ? outer + w : outer;
-      VerticalText(dl, fonts_.Get(true), S(19), {(vx0 + vx1) / 2, (y0 + y1) / 2},
-                   C(110, 112, 118), blades_[id].title.c_str());
-      card_rects_.push_back({id, ImVec4(vx0, y0, vx1, y1)});
+      card_rects_.push_back({id, dcc::ui::DrawBladeCard(dl, Pen(), fonts_, outer, inner,
+                                                        p0_.y + inset, p1_.y - inset, left,
+                                                        blades_[id].title.c_str())});
     };
     // Farthest first, so the nearest lies on top.
     for (int id = 0; id < blade_; ++id) {
@@ -1617,38 +1448,12 @@ class Guide final : public rex::ui::DialogBase {
   }
 
   void DrawPanel(ImDrawList* dl) {
-    const float r = S(4);
-    // A hard shadow, then the slate panel with a bevelled edge: dark outside,
-    // light inside.
-    dl->AddRectFilled({p0_.x - S(2), p0_.y}, {p1_.x + S(4), p1_.y + S(6)}, C(0, 0, 0, 0.45f), r);
-    GradientRect(dl, p0_, p1_, C(80, 90, 102), C(58, 66, 77), r);
-    dl->AddRect({p0_.x - S(1), p0_.y - S(1)}, {p1_.x + S(1), p1_.y + S(1)}, C(16, 20, 26, 0.9f),
-                r, 0, std::max(1.0f, S(1)));
-    dl->AddRect(p0_, p1_, C(158, 166, 178), r, 0, std::max(1.0f, S(2)));
-    // A sheen across the top of the panel.
-    dl->AddRectFilledMultiColor({p0_.x + S(48), p0_.y + S(2)}, {p1_.x - S(2), p0_.y + S(90)},
-                                C(255, 255, 255, 0.06f), C(255, 255, 255, 0.06f),
-                                C(255, 255, 255, 0.0f), C(255, 255, 255, 0.0f));
-    // The spine: the blade's name, read top to bottom, under a ring.
+    // The slate blade, and on its spine the blade's name, read top to bottom,
+    // under the ring of player 1's controller.
     const float spine = S(47);
-    const ImVec2 s0 = {p0_.x + S(1), p0_.y + S(1)};
-    const ImVec2 s1 = {p0_.x + spine, p1_.y - S(1)};
-    GradientRect(dl, {s0.x + S(1), s0.y + S(1)}, {s1.x, s1.y - S(1)}, C(64, 72, 84),
-                 C(48, 55, 65), S(3), ImDrawFlags_RoundCornersLeft);
-    // A groove between the spine and the rows.
-    dl->AddLine({s1.x, s0.y + S(1)}, {s1.x, s1.y - S(1)}, C(28, 33, 40), std::max(1.0f, S(1.5f)));
-    dl->AddLine({s1.x + S(1.5f), s0.y + S(1)}, {s1.x + S(1.5f), s1.y - S(1)}, C(110, 120, 132),
-                std::max(1.0f, S(1)));
-    // Which controller this is: a ring in four quarters, player 1's (the top
-    // left) lit, as the console showed on the guide's spine.
-    const ImVec2 ring = {(s0.x + s1.x) / 2, p0_.y + S(22)};
-    constexpr float kQuarter = 1.5708f, kGap = 0.3f;
-    // Player 1 top left, 2 top right, 3 bottom left, 4 bottom right.
-    constexpr float kStarts[4] = {3.14159f, 4.71239f, 1.5708f, 0.0f};
-    for (int q = 0; q < 4; ++q) {
-      dl->PathArcTo(ring, S(10), kStarts[q] + kGap / 2, kStarts[q] + kQuarter - kGap / 2, 10);
-      dl->PathStroke(q == 0 ? C(156, 206, 52) : C(112, 120, 132), 0, S(3.4f));
-    }
+    dcc::ui::DrawBladePanel(dl, Pen(), p0_, p1_, spine);
+    const ImVec2 ring = {(p0_.x + S(1) + p0_.x + spine) / 2, p0_.y + S(22)};
+    dcc::ui::DrawPlayerRing(dl, Pen(), ring, S(10), 0);
     const float slide_alpha = 1.0f - std::fabs(slide_) * 0.85f;
     VerticalText(dl, fonts_.Get(true), S(21), {ring.x, (p0_.y + S(44) + p1_.y) / 2},
                  C(206, 212, 220, slide_alpha), blades_[blade_].title.c_str());
@@ -1783,14 +1588,7 @@ class Guide final : public rex::ui::DialogBase {
 
   // The focused row: a square bar of lime glass, lighter on its top half,
   // with a dark outline and a lit top edge.
-  void FocusBar(ImDrawList* dl, ImVec2 a, ImVec2 b) {
-    const float mid = std::floor((a.y + b.y) / 2);
-    dl->AddRectFilled({a.x - S(1), a.y - S(1)}, {b.x + S(1), b.y + S(1)}, C(30, 46, 10, 0.95f));
-    GradientRect(dl, a, {b.x, mid}, C(166, 206, 78), C(134, 182, 50), 0);
-    GradientRect(dl, {a.x, mid}, b, C(104, 152, 28), C(88, 136, 18), 0);
-    dl->AddLine({a.x, a.y + S(0.5f)}, {b.x, a.y + S(0.5f)}, C(220, 246, 170, 0.95f),
-                std::max(1.0f, S(1)));
-  }
+  void FocusBar(ImDrawList* dl, ImVec2 a, ImVec2 b) { dcc::ui::FocusBar(dl, Pen(), a, b); }
 
   Texture* Icon(const Row& row) {
     if (row.icon.empty()) {

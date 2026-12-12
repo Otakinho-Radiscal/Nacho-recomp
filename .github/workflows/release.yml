@@ -1,0 +1,159 @@
+name: Release
+
+# Builds what a player downloads, as a zip and as an installer with the same
+# files: the launcher (nacho-launcher.exe), the port's source, the ReXGlue SDK
+# already built (lean: Release only, see tools/build_sdk.ps1) and an embedded
+# Python with the packages the tools use. The player brings Visual Studio and
+# their own console's files; the launcher does the rest.
+#
+# Push a tag named v<version> (v0.1.0) to publish both in a GitHub release, or
+# run it from the Actions tab to only keep them as workflow artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  SDK_REF: v0.13.0
+  # The embedded Python's version: the newest 3.13, as setup-python has it.
+  PYTHON: "3.13"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      # The launcher's version comes from the tags, so fetch them.
+      - name: Check out the port
+        uses: actions/checkout@v7
+        with:
+          path: port
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check out the ReXGlue SDK
+        uses: actions/checkout@v7
+        with:
+          repository: rexglue/rexglue-sdk
+          ref: ${{ env.SDK_REF }}
+          path: port/rexglue-sdk
+          submodules: recursive
+          fetch-depth: 0
+          fetch-tags: true
+
+      # The SDK's own setup: CMake, Ninja and the LLVM it is built with.
+      - name: Set up the toolchain
+        uses: ./port/rexglue-sdk/.github/actions/setup-toolchain
+        with:
+          platform: win-amd64
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON }}
+
+      - name: Name the version
+        shell: pwsh
+        run: |
+          # v0.1.0 for a tag; otherwise what git describe says (0.1.0-3-gabc1234).
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { git -C port describe --tags --always }
+          $version = $version.TrimStart('v')
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "nacho-recomp $version"
+
+      - name: Build the SDK (lean)
+        shell: pwsh
+        run: ./port/tools/build_sdk.ps1 -Dir port/rexglue-sdk -Ref $env:SDK_REF
+
+      # It takes SDL3 and Dear ImGui from the SDK's thirdparty folder.
+      - name: Build the launcher
+        shell: pwsh
+        working-directory: port/launcher
+        run: |
+          cmake --preset win-amd64
+          cmake --build --preset win-amd64
+
+      - name: Put the release together
+        shell: pwsh
+        run: |
+          $stage = 'nacho-recomp'
+          # The port's source, as the repository has it (no .github).
+          git -C port archive --format=zip -o ../source.zip HEAD
+          Expand-Archive source.zip $stage
+          Remove-Item -Recurse -Force "$stage/.github" -ErrorAction SilentlyContinue
+          # The SDK, built, where build_sdk.ps1 installs it.
+          New-Item -ItemType Directory -Force "$stage/rexglue-sdk/out/install" | Out-Null
+          Copy-Item -Recurse port/rexglue-sdk/out/install/win-amd64 "$stage/rexglue-sdk/out/install/"
+          # The launcher, next to launcher/py/nacho_setup.py's folder.
+          Copy-Item port/launcher/out/win-amd64/nacho-launcher.exe $stage/
+
+          # The embedded Python, the one setup-python installed, from python.org.
+          $python = '${{ steps.python.outputs.python-version }}'
+          $py = "$stage/launcher/python"
+          Invoke-WebRequest "https://www.python.org/ftp/python/$python/python-$python-embed-amd64.zip" -OutFile python.zip
+          Expand-Archive python.zip $py
+          # Its ._pth file is all the paths it sees: turn site on and add
+          # site-packages, for cryptography now and PyAV later.
+          $pth = Get-ChildItem "$py/python*._pth" | Select-Object -First 1
+          (Get-Content $pth) -replace '^#\s*import site', 'import site' | Set-Content $pth
+          Add-Content $pth 'Lib\site-packages'
+          # cryptography makes the title update minutes faster; pip lets the
+          # launcher add PyAV when the guide sounds are prepared.
+          # (setup-python's is the same version, so its wheels fit.)
+          python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" cryptography pip
+          & "$py/python.exe" -c "import cryptography, pip; print('cryptography', cryptography.__version__, '/ pip', pip.__version__)"
+          if ($LASTEXITCODE) { throw 'the embedded Python does not see its packages' }
+
+          '{0}: {1:N0} files, {2:N1} MB' -f $stage, (Get-ChildItem -Recurse -File $stage).Count,
+            ((Get-ChildItem -Recurse -File $stage | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Pack the zip
+        shell: pwsh
+        run: |
+          $zip = "nacho-recomp-$env:VERSION-windows-x64.zip"
+          7z a -tzip -mx=9 $zip nacho-recomp | Out-Null
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          '{0}: {1:N1} MB' -f $zip, ((Get-Item $zip).Length / 1MB)
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Out-Null
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $source = (Resolve-Path nacho-recomp).Path
+          & $iscc /Q "/DAppVersion=$env:VERSION" "/DSource=$source" "/O$PWD" port/launcher/installer/nacho-recomp.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $setup = "nacho-recomp-$env:VERSION-setup.exe"
+          "SETUP=$setup" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          '{0}: {1:N1} MB' -f $setup, ((Get-Item $setup).Length / 1MB)
+
+      - name: Keep as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nacho-recomp-${{ env.VERSION }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
+          retention-days: 30
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.SETUP }}
+          body: |
+            nacho-recomp ${{ env.VERSION }} for Windows x64: the launcher, the port's source, the ReXGlue SDK ${{ env.SDK_REF }} already built and an embedded Python.
+
+            - `nacho-recomp-${{ env.VERSION }}-setup.exe` installs it in a folder of yours, with a shortcut and an uninstaller.
+            - `nacho-recomp-${{ env.VERSION }}-windows-x64.zip` is the same files: unpack it in a folder of yours.
+
+            Either way, open nacho-launcher.exe. You need Visual Studio 2026 with C++ and Clang, and your own Xbox 360 files: see the README.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
