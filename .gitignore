@@ -35,6 +35,9 @@ compile_commands.json
 # SDK (repositório próprio: github.com/rexglue/rexglue-sdk, tag v0.13.0)
 /rexglue-sdk/
 
+# Python embutido do launcher (o release traz; o workflow release.yml monta)
+/launcher/python/
+
 # Python
 __pycache__/
 *.pyc

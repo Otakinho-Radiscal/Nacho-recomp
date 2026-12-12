@@ -39,9 +39,15 @@ do Xbox 360 em cima do PC.
 
 O repositório não contém arquivos do jogo. Você usa a sua própria cópia.
 
+O nacho-recomp é desenvolvido com a ajuda de IA (o Claude, da Anthropic). Toda mudança é revisada e testada
+pelo mantenedor antes de entrar.
+
 ## Recursos
 
 - **Build nativo**: 26.011 funções PowerPC traduzidas para C++, sem emulador
+- **Launcher**: uma janela no estilo da dashboard de 2008 do Xbox 360 que acha os seus pacotes, prepara os
+  arquivos do jogo, compila o port e abre o jogo, sem terminal; o seu avatar fica em pé ao lado dos blocos, em 3D,
+  e a tela de avatares gira e aproxima o avatar de qualquer perfil e experimenta os prêmios de avatar do jogo
 - **Seu avatar do Xbox 360**: lido do seu perfil e montado com o pacote de avatar do próprio console
 - **Editor de avatar**: aperte **F6** (ou **Back + Y** no controle) durante o jogo para mudar o seu avatar,
   com prévia em 3D, e o jogo troca na hora
@@ -94,16 +100,50 @@ flowchart LR
 
 ## Como usar
 
-### Requisitos
+### O que você precisa
 
-- Windows 10/11 x64 com **Visual Studio 2026**: *Desenvolvimento para desktop com C++* e *Compilador C++ Clang
-  para Windows* (Clang 20 ou mais novo)
-- CMake 3.25+, Ninja, Git e Python 3
-- O seu pacote XBLA do **Doritos Crash Course** (title ID `58410A71`)
-- Para os avatares: a **atualização de sistema 17559** do Xbox 360 (versão USB) e o seu **perfil**, tirado do HD
-  do console
+- Windows 10/11 x64 com o **Visual Studio 2026**: *Desenvolvimento para desktop com C++* e *Compilador C++ Clang
+  para Windows* (Clang 20 ou mais novo). O código do jogo vira C++ e é compilado no seu PC: um jogo compilado não
+  pode ser distribuído, então cada um compila o seu.
+- Os seus próprios arquivos, do seu Xbox 360:
 
-### 1. Prepare o terminal
+| O quê | Onde fica no console | Pra que serve |
+|---|---|---|
+| **Doritos Crash Course** (title ID `58410A71`), obrigatório | `Content\0000000000000000\58410A71\000D0000\` | O jogo |
+| O title update dele (`tu00000001_00000000`) | `Content\0000000000000000\58410A71\000B0000\` | A versão 1.1: as conquistas da City Lights, o save em arquivo, os prêmios de avatar |
+| A DLC *City Lights* | `Content\0000000000000000\58410A71\00000002\` | Londres e Vegas (precisa do title update) |
+| A **atualização de sistema 17559** (a versão USB, `$SystemUpdate`) | A atualização offline da Microsoft | As peças de avatar, os sons do guia, as imagens do jogador do console |
+| O seu **perfil** (`E000...`) | `Content\E000...\FFFE07D1\00010000\` | O seu avatar, a imagem do jogador, o XUID e as conquistas |
+
+Sem a atualização de sistema, os jogadores ganham avatares aleatórios, o guia fica mudo e a única imagem do jogador
+é a do avatar; sem perfil, você cria um no jogo.
+
+O nacho-recomp nunca precisa de dump da NAND, keyvault, chaves do console ou conta da Microsoft, e ninguém deve
+pedir isso a você. Guarde isso só pra você.
+
+### Com o launcher
+
+1. Em [Releases](https://github.com/Otakinho-Radiscal/Nacho-recomp/releases), baixe o
+   `nacho-recomp-<versão>-setup.exe` e instale, ou baixe o zip e extraia. Nos dois casos, use uma pasta sua num
+   disco com uns 8 GB livres, fora de *Arquivos de Programas*: os arquivos do jogo, os perfis, os saves e a
+   compilação ficam nela.
+2. Abra o **nacho-recomp**. Em **Arquivos do jogo**, **Procurar numa pasta**: escolha o HD do console, um
+   pendrive ou uma pasta com as suas cópias (ou arraste para a janela). Ele lista o que achou; se achou um perfil,
+   digite a gamertag dele (o pacote não tem), e aperte **Preparar**: ele extrai o jogo, aplica o title update,
+   copia a DLC, tira as peças de avatar, os sons e as imagens, e importa o perfil.
+3. **Compilar agora**. A primeira compilação transforma o jogo inteiro em C++ e compila, então demora; as
+   próximas são rápidas.
+4. **Jogar**.
+
+O release traz o ReXGlue SDK já compilado e um Python próprio. Os sons do guia precisam do PyAV, que o launcher
+instala na primeira vez que prepara os sons (uns 40 MB).
+
+### Na mão
+
+O launcher faz estes passos. Para fazer você mesmo, você também precisa do CMake 3.25+, do Ninja, do Git e do
+Python 3.
+
+#### 1. Prepare o terminal
 
 ```powershell
 . .\dev-shell.ps1
@@ -111,7 +151,7 @@ flowchart LR
 
 Ele carrega o shell de desenvolvedor do Visual Studio, coloca o Clang no PATH e tira dele o MSYS2/devkitPro/Cygwin.
 
-### 2. Compile o ReXGlue SDK (uma vez)
+#### 2. Compile o ReXGlue SDK (uma vez)
 
 ```powershell
 .\tools\build_sdk.ps1
@@ -128,7 +168,7 @@ O primeiro patch faz o jogo ver a gamertag e o XUID do perfil escolhido (o ReXGl
 O segundo conserta o save com o update: o ReXGlue lia o nome do save depois que o jogo já tinha reaproveitado a
 memória onde ele estava.
 
-### 3. Extraia o jogo
+#### 3. Extraia o jogo
 
 ```powershell
 python tools\stfs_extract.py "<caminho do seu pacote 58410A71>" assets
@@ -140,7 +180,7 @@ Depois extraia os nomes e ícones das conquistas para a tela de conquistas:
 rexglue-sdk\out\install\win-amd64\bin\rexglue.exe init achievements assets\default.xex assets\metadata
 ```
 
-### 4. Compile
+#### 4. Compile
 
 ```powershell
 cmake --preset win-amd64
@@ -150,7 +190,7 @@ cmake --build --preset win-amd64-release
 O build roda o `rexglue codegen` e depois compila todo o C++ gerado, então a primeira vez demora. Para iterar
 mais rápido, configure com `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
 
-### 5. Configure avatares e perfis (opcional)
+#### 5. Configure avatares e perfis (opcional)
 
 ```powershell
 python tools\prepare_avatar.py --pacote "<atualização>\$SystemUpdate\FFFE07DF00000002" --perfil "<perfil E000...>"
@@ -201,7 +241,7 @@ python tools\prepare_gamerpics.py --pacote "<atualização>\$SystemUpdate\su2007
 Elas vão para `gamerpics/`. A escolha fica na pasta do perfil (`gamerpic.txt` e `gamerpic.png`), e as imagens que
 o jogo deu ficam em `gamerpics.txt`.
 
-### 6. Update e a DLC City Lights (opcional)
+#### 6. Update e a DLC City Lights (opcional)
 
 A DLC *City Lights* (pistas de Londres e Vegas) precisa do title update do jogo, que também traz as três
 conquistas dela. O console aplica o update toda vez que o jogo carrega; um jogo recompilado precisa dele antes do
@@ -233,7 +273,7 @@ O update também dá dois itens de avatar como prêmio, um chapéu da Union Jack
 `update\AvatarAwards`. Quando o jogo dá um deles, ele fica guardado no perfil (`avatar_awards.txt` na pasta dele)
 e aparece primeiro em *Headwear* ou *Props* no editor de avatar.
 
-### 7. Jogue
+#### 7. Jogue
 
 ```powershell
 out\build\win-amd64\Release\dcc.exe --title.game_root=assets
@@ -248,6 +288,8 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 
 ```
 nacho-recomp/
+├── launcher/               o launcher: a janela (src/, SDL3 e Dear ImGui), o script que faz o trabalho
+│                           (py/nacho_setup.py, que roda as ferramentas) e o instalador (installer/, Inno Setup)
 ├── src/
 │   ├── main.cpp            ponto de entrada do app
 │   ├── autosave.cpp        salva o progresso depois que uma corrida melhora um tempo
@@ -267,11 +309,12 @@ nacho-recomp/
 ├── dcc_manifest.toml       configuração do codegen do jogo original (uma jump table manual)
 ├── dcc_tu_manifest.toml    configuração do codegen do title update
 ├── dev-shell.ps1           terminal de build do Windows
-└── .github/workflows/      sdk.yml: monta o SDK com os patches no GitHub e empacota num zip
+└── .github/workflows/      sdk.yml: monta o SDK com os patches no GitHub e empacota num zip; release.yml:
+                            empacota o launcher, o código, o SDK compilado e o Python num zip e num instalador
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/` e `out/` ficam só na sua máquina e são ignorados
-pelo git.
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/`, `out/` e
+`launcher/python/` ficam só na sua máquina e são ignorados pelo git.
 
 ## Ferramentas
 
@@ -286,6 +329,8 @@ pelo git.
 | `tools/prepare_sounds.py` | Tira os sons do guia da atualização do sistema para `sounds/` |
 | `tools/prepare_gamerpics.py` | Tira as imagens do jogador do console da atualização do sistema para `gamerpics/` |
 | `tools/import_profile.py` | Transforma um perfil do Xbox 360 num perfil daqui (XUID, avatar, conquistas) |
+| `tools/prepare_avatar_awards.py` | Tira os prêmios de avatar do jogo do title update para `avatar/awards/`, para o launcher |
+| `launcher/py/nacho_setup.py <comando>` | O que o launcher roda: `status`, `toolchain`, `inspect`, `prepare`, `build`, `awards` |
 | `tools/apply_title_update.py <pacote do TU>` | Aplica o title update no `default.xex` para recompilar (`--revert` desfaz) |
 | `tools/build_sdk.ps1 [-Full] [-Prune]` | Baixa, aplica os patches e compila o ReXGlue SDK (enxuto por padrão) |
 | `re/ghidra_apply_rtti_names.py` | Nomeia as funções virtuais no Ghidra a partir do mapa RTTI |
@@ -302,7 +347,8 @@ pelo git.
   conquista no mesmo estilo
 - [x] Avisos de prêmio de avatar no estilo do guia
 - [x] Imagens do jogador: as do console e as do jogo, escolhidas no guia e mostradas em "Quem vai jogar?"
-- [ ] Um launcher que prepara os arquivos do jogo, compila o port e abre o jogo, com um build enxuto para PCs mais fracos
+- [x] Um launcher que prepara os arquivos do jogo, compila o port e abre o jogo, no estilo da dashboard de 2008,
+  com os avatares em 3D; distribuído como instalador e zip, com um SDK enxuto
 - [ ] Placar local com os melhores tempos
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
@@ -328,12 +374,15 @@ O nacho-recomp é distribuído sob a [GNU GPL v3](LICENSE). O código de terceir
 | `src/avatar/` | adaptado do Kixenia / Xenia | BSD (`src/avatar/LICENSE.kixenia`) |
 | `thirdparty/mspack/` | libmspack | LGPL-2.1 (`COPYING.LIB`) |
 | `thirdparty/stb/` | stb_image | MIT ou domínio público (no próprio arquivo) |
-| SDK (dependência, não incluído) | ReXGlue SDK | BSD-3-Clause |
+| ReXGlue SDK (fora do repositório; compilado, nos releases) | ReXGlue | BSD-3-Clause |
+| As bibliotecas do launcher (nos releases) | SDL3 / Dear ImGui | zlib / MIT |
+| O Python do launcher (nos releases) | Python, cryptography, pip | PSF / Apache-2.0 ou BSD / MIT |
 
 ### Aviso legal
 
 Este repositório **não contém** arquivos do jogo nem do sistema do Xbox 360: nada de `default.xex`, `data.pak`,
-código gerado pelo recompilador, executáveis compilados, assets de avatar, sons do console ou imagens do jogador. Você precisa da sua
+código gerado pelo recompilador, executáveis compilados, assets de avatar, sons do console ou imagens do jogador, e
+os releases também não: eles trazem o launcher, o código do port, o ReXGlue SDK e o Python. Você precisa da sua
 própria cópia do Doritos Crash Course e, para os avatares e os sons e imagens do guia, da atualização de sistema do 360 e do
 seu perfil.
 

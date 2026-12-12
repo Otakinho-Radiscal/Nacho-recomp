@@ -499,7 +499,33 @@ def prepare_avatar_parts(paths, item, out):
 
 def can_decode_xma():
     """Whether prepare_sounds.py can turn XMA into WAV: PyAV, or ffmpeg."""
+    importlib.invalidate_caches()
     return importlib.util.find_spec('av') is not None or shutil.which('ffmpeg') is not None
+
+
+def embedded_python(paths):
+    """Whether this is the launcher's own Python (launcher/python/, from the
+    release), with pip: the one the launcher may add packages to."""
+    own = os.path.normcase(os.path.abspath(os.path.join(paths.root, 'launcher', 'python')))
+    here = os.path.normcase(os.path.abspath(sys.prefix))
+    return here == own and importlib.util.find_spec('pip') is not None
+
+
+def add_pyav(paths):
+    """PyAV in the launcher's own Python, for the guide sounds: the release
+    leaves it out, as it is big (about 40 MB) and only that step needs it.
+    False when it could not be added."""
+    if not embedded_python(paths):
+        return False
+    step('pyav', tr('Adding PyAV, for the sounds (once, about 40 MB)',
+                    'Instalando o PyAV, para os sons (uma vez, uns 40 MB)'))
+    try:
+        run_streamed([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+                      '--no-warn-script-location', '--only-binary=:all:', 'av'], cwd=paths.root)
+    except SetupError as e:
+        log(str(e))
+        return False
+    return can_decode_xma()
 
 
 def prepare_system_update(paths, item, out):
@@ -512,7 +538,7 @@ def prepare_system_update(paths, item, out):
     what = tr('Guide sounds', 'Sons do guia')
     if count_files(paths.sounds, '.wav'):
         out.skipped(what, tr('already in sounds/', 'já estão em sounds/'))
-    elif not can_decode_xma():
+    elif not can_decode_xma() and not add_pyav(paths):
         out.skipped(what, tr('they are XMA: they need PyAV (pip install av) or ffmpeg',
                              'são XMA: precisam do PyAV (pip install av) ou do ffmpeg'))
     else:
