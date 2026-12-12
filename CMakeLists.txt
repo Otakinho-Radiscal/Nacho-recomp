@@ -82,6 +82,7 @@ set(DCC_HOST_SOURCES
     src/profile/profile_picker.cpp
     src/profile/gamer_picture.cpp
     src/ui/ui_common.cpp
+    src/ui/guide_look.cpp
     src/ui/game_pad.cpp
     # The guide (Guide button or F1) and its sounds
     src/guide/guide.cpp
