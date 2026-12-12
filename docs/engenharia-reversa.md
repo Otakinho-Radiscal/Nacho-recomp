@@ -345,11 +345,13 @@ perdia a corrida.
   204 entradas em 0x8214CEB4 no update, sem RTTI) confere o jogador (índice 0 a 3, logado, flag em +5672), loga
   `AWARDING_PICTURES` e chama `sub_8297A850`, que põe 13 e 14 numa fila em +14252 do jogador. `sub_8297D4E0`
   esvazia a fila chamando `sub_82264220` (XUserAwardGamerPicture, mesmo endereço nas duas versões), que vira
-  `XamWriteGamerTile(usuário, 0, 0x20000|id, 0x10000|id, 1, overlapped)`. **Ainda não se sabe que evento chama o
-  slot 100.**
+  `XamWriteGamerTile(usuário, 0, 0x20000|id, 0x10000|id, 1, overlapped)`. No Windows (2026-12-08) o jogo deu as
+  duas uns 30 s depois de abrir, logo depois de escolher o perfil e carregar o save: é o prêmio por jogar, e ele
+  chama de novo toda vez que o jogo abre (o port só guarda e avisa na primeira).
 - O `XamWriteGamerTile` do ReXGlue não faz nada; o port troca a export (`REX_EXPORT`) e guarda a imagem no perfil
   do jogador 1 (`gamerpics.txt`), com o aviso no estilo do guia. A escolha do perfil fica em `gamerpic.txt` com
   uma cópia em `gamerpic.png`, para a tela "Quem vai jogar?" mostrar antes do jogo rodar.
 - Teste no container: o seletor no guia (Home → Imagem do jogador) mostra o avatar, as 13 do console e as 2 do
   jogo trancadas; escolher grava o perfil e troca a imagem em cima do guia e no card do perfil. Um prêmio
-  simulado (chamando o `Award` do port, não o jogo) mostrou o aviso e destrancou a logo.
+  simulado (chamando o `Award` do port, não o jogo) mostrou o aviso e destrancou a logo. No Windows o jogo deu
+  as duas de verdade, com os avisos.
