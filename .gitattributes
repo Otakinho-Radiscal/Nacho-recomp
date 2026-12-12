@@ -1,6 +1,4 @@
-# Normaliza quebras de linha (o projeto é editado no Windows e no Linux)
-* text=auto
-*.ps1 text eol=crlf
-*.sh text eol=lf
-*.png binary
-*.bin binary
+# The SDK patches are applied with git apply, which reads their lines as they
+# are: kept LF, so a Windows checkout (core.autocrlf) doesn't add a CR to each
+# line and make them not apply.
+*.patch text eol=lf

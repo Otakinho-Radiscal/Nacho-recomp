@@ -27,6 +27,11 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
+      # Files as the repositories have them: Windows' git turns LF into CRLF,
+      # and the SDK patches are made against the LF files.
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+
       # The launcher's version comes from the tags, so fetch them.
       - name: Check out the port
         uses: actions/checkout@v7

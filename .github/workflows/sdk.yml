@@ -41,6 +41,11 @@ jobs:
     env:
       SDK_REF: ${{ inputs.ref || 'v0.13.0' }}
     steps:
+      # Files as the repositories have them: Windows' git turns LF into CRLF,
+      # and the SDK patches are made against the LF files.
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+
       - name: Check out the port
         uses: actions/checkout@v7
         with:

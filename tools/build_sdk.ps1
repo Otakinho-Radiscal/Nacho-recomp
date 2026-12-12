@@ -86,7 +86,8 @@ foreach ($tool in 'git', 'cmake', 'ninja') {
 #    over a gigabyte).
 if (-not (Test-Path (Join-Path $Dir 'CMakeLists.txt'))) {
     Invoke-Native "Downloading the ReXGlue SDK $Ref" {
-        git clone --recursive --depth 1 --shallow-submodules --branch $Ref `
+        # As the repository has it, LF, which the patches are made against.
+        git -c core.autocrlf=false clone --recursive --depth 1 --shallow-submodules --branch $Ref `
             https://github.com/rexglue/rexglue-sdk.git $Dir
     }
 } else {
