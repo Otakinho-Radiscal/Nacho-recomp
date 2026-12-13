@@ -343,6 +343,7 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 | O launcher | **Sistema → Registro** | Tudo o que os comandos dele disseram desde que abriu |
 | Preparar, Compilar e os prêmios de avatar | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | A última execução, inteira; a anterior fica em `*.previous.log` |
 | O jogo | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | Um para cada vez que o jogo abre; o número mais alto é o mais recente |
+| Um relatório | `logs\nacho-recomp-report.txt` | A versão, o PC e os registros que importam, feito pelo **Avisar do problema** (abaixo) |
 
 Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem tudo.
 
@@ -364,14 +365,17 @@ Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem
 
 ### Avisando de um problema
 
-Abra uma [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) com:
+Quando um passo dá errado, ou o jogo fecha com um erro, a mensagem do launcher tem o **Y Avisar do problema**, e o
+**Sistema → Avisar de um problema** faz o mesmo a qualquer hora. Ele salva o `logs\nacho-recomp-report.txt` com a
+versão, o seu Windows, processador, placa de vídeo e memória, o que a pasta tem e os registros que importam (o
+daquele passo, ou o último do jogo), com as suas gamertags, XUIDs e o nome do usuário do Windows escondidos. Depois
+ele abre a pasta e uma issue nova no GitHub, já preenchida: escreva o que você estava fazendo, anexe o arquivo e
+envie.
 
-- o que você fez e o que aconteceu;
-- a versão (0.1.2, por exemplo), e o seu processador, placa de vídeo e memória;
-- o registro daquele passo: `logs\prepare.log` para o Preparar, `logs\build.log` para a compilação, o
-  `dcc_NNN.log` mais recente para o jogo.
+Sem o launcher, abra uma [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) com o que você fez e o
+que aconteceu, a versão, o seu processador, placa de vídeo e memória, e o registro daquele passo. Os registros podem
+ter a sua gamertag e o XUID do seu perfil (`E000...`): troque eles se preferir não mostrar.
 
-Os registros podem ter a sua gamertag e o XUID do seu perfil (`E000...`): troque eles se preferir não mostrar.
 Nunca anexe os arquivos do jogo, o seu perfil, um dump da NAND ou uma keyvault.
 
 ## Estrutura

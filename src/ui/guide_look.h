@@ -48,7 +48,7 @@ void ControllerButton(ImDrawList* dl, const Fonts& fonts, ImVec2 c, float r, cha
 
 // The small drawings at the end of a row.
 enum class Pictogram { kNone, kPlay, kTrophy, kShirt, kPerson, kGear, kPower, kPicture, kLock,
-                       kFolder, kHammer, kRefresh, kDisc };
+                       kFolder, kHammer, kRefresh, kDisc, kPage, kAlert };
 void DrawPictogram(ImDrawList* dl, Pictogram kind, ImVec2 c, float size, ImU32 ink);
 
 // The focused row: a square bar of lime glass, lighter on its top half, with

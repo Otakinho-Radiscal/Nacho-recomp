@@ -11,6 +11,7 @@ can also be run and tested without the window:
   python launcher/py/nacho_setup.py prepare "<a package, or a folder to search>" [--gamertag NAME]
   python launcher/py/nacho_setup.py build
   python launcher/py/nacho_setup.py awards
+  python launcher/py/nacho_setup.py report [--failed COMMAND --error TEXT] [--version VERSION]
 
 Options, before the command:
   --root <dir>   the port's folder (default: two folders above this script)
@@ -28,7 +29,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 The exit code is 0 when it worked. prepare, build and awards also write all
 they say, as text, to logs/<command>.log in the port's folder.
 """
-import argparse, hashlib, importlib.util, json, locale, os, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.request, zipfile
+import argparse, hashlib, importlib.util, json, locale, os, platform, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -189,8 +190,8 @@ def installed_dlc(paths):
     return count_files(installed) > 0 or count_files(paths.dlc) > 0
 
 
-def cmd_status(paths, args):
-    """What is ready, and what is missing."""
+def status(paths):
+    """What is ready, and what is missing, as a dict."""
     profiles = []
     try:
         profiles = sorted(name for name in os.listdir(paths.profiles)
@@ -207,7 +208,7 @@ def cmd_status(paths, args):
     except OSError:
         pass
     title_image = os.path.join(paths.metadata, 'icons', 'title.png')
-    emit('result',
+    return dict(
          root=paths.root,
          game=os.path.isfile(paths.xex),
          title_update=os.path.isfile(paths.base_xex),
@@ -225,6 +226,11 @@ def cmd_status(paths, args):
          sdk=os.path.isfile(paths.sdk_config()),
          built=os.path.isfile(paths.exe),
          exe=paths.exe)
+
+
+def cmd_status(paths, args):
+    """What is ready, and what is missing."""
+    emit('result', **status(paths))
 
 
 # ---------------------------------------------------------------------------
@@ -1041,6 +1047,210 @@ def cmd_awards(paths, args):
     emit('result', awards=[{'id': key, 'name': name} for key, name in items], folder=out)
 
 
+# ---------------------------------------------------------------------------
+# A report of a problem, to attach to an issue on GitHub
+# ---------------------------------------------------------------------------
+
+ISSUES = 'https://github.com/Otakinho-Radiscal/Nacho-recomp/issues/new'
+REPORT_NAME = 'nacho-recomp-report.txt'
+
+
+def pc_details():
+    """The PC, for the report: [(what, text)], and a line of it for the issue."""
+    threads = os.cpu_count() or 0
+    cpu, memory, graphics, system = platform.processor() or platform.machine(), None, [], platform.platform()
+    if WINDOWS:
+        import ctypes, winreg
+        v = sys.getwindowsversion()
+        system = '%s (%d.%d.%d)' % ('Windows 11' if v.build >= 22000 else 'Windows %d' % v.major,
+                                    v.major, v.minor, v.build)
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'HARDWARE\DESCRIPTION\System\CentralProcessor\0') as key:
+                cpu = ' '.join(str(winreg.QueryValueEx(key, 'ProcessorNameString')[0]).split())
+        except OSError:
+            pass
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32),
+                        ('total', ctypes.c_uint64), ('free', ctypes.c_uint64),
+                        ('page_total', ctypes.c_uint64), ('page_free', ctypes.c_uint64),
+                        ('virtual_total', ctypes.c_uint64), ('virtual_free', ctypes.c_uint64),
+                        ('extended', ctypes.c_uint64)]
+        m = MemoryStatus()
+        m.length = ctypes.sizeof(m)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            memory = (m.total, m.free)
+        # The display adapters Windows has drivers for, with their versions.
+        adapters = r'SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, adapters) as key:
+                for i in range(64):
+                    try:
+                        with winreg.OpenKey(key, winreg.EnumKey(key, i)) as sub:
+                            name = str(winreg.QueryValueEx(sub, 'DriverDesc')[0])
+                            version = str(winreg.QueryValueEx(sub, 'DriverVersion')[0])
+                    except OSError as e:
+                        if getattr(e, 'winerror', None) == 259:  # no more
+                            break
+                        continue
+                    text = '%s (driver %s)' % (name, version)
+                    if text not in graphics:
+                        graphics.append(text)
+        except OSError:
+            pass
+    else:
+        try:
+            with open('/proc/cpuinfo', encoding='utf-8') as f:
+                cpu = next((l.split(':', 1)[1].strip() for l in f if l.startswith('model name')), cpu)
+            pages, size = os.sysconf('SC_PHYS_PAGES'), os.sysconf('SC_PAGE_SIZE')
+            free = os.sysconf('SC_AVPHYS_PAGES')
+            memory = (pages * size, free * size)
+        except (OSError, ValueError, StopIteration):
+            pass
+    gb = lambda n: '%.1f GB' % (n / 1024 ** 3)
+    details = [('System', system),
+               ('Processor', '%s, %d threads' % (cpu, threads)),
+               ('Memory', '%s (%s free)' % (gb(memory[0]), gb(memory[1])) if memory else '?'),
+               ('Graphics', '; '.join(graphics) or '?')]
+    short = ' / '.join([system, '%s (%d threads)' % (cpu, threads)] +
+                       ([gb(memory[0])] if memory else []) +
+                       ([g.split(' (driver')[0] for g in graphics] or []))
+    return details, short
+
+
+def redactor(paths):
+    """A function that hides who the player is in a text: the gamertags of the
+    profiles here, XUIDs (E000... offline, 0009... from Xbox LIVE) and the
+    Windows user's name in paths."""
+    names = set()
+    try:
+        for name in os.listdir(paths.profiles):
+            if os.path.isdir(os.path.join(paths.profiles, name)) and len(name) >= 3:
+                names.add(name)
+    except OSError:
+        pass
+    xuid = re.compile(r'\b(E000|0009)[0-9A-Fa-f]{12}\b')
+    home = re.compile(r'([\\/](?:Users|home)[\\/])([^\\/\r\n"\']+)', re.IGNORECASE)
+    user = os.environ.get('USERNAME') or os.environ.get('USER') or ''
+    tags = [re.compile(r'(?<![\w])%s(?![\w])' % re.escape(n)) for n in sorted(names, key=len, reverse=True)]
+
+    def redact(text):
+        text = xuid.sub(lambda m: m.group(1) + 'XXXXXXXXXXXX', text)
+        text = home.sub(lambda m: m.group(1) + '<user>', text)
+        for tag in tags:
+            text = tag.sub('<gamertag>', text)
+        if len(user) >= 3:
+            text = re.sub(r'(?<![\w])%s(?![\w])' % re.escape(user), '<user>', text)
+        return text
+    return redact
+
+
+def read_tail(path, lines):
+    """The last |lines| lines of a text file, and how many there were before them."""
+    with open(path, encoding='utf-8', errors='replace') as f:
+        text = f.read().splitlines()
+    return text[-lines:], max(0, len(text) - lines)
+
+
+def latest_game_log(paths):
+    """The game's log of its last run: out/build/<preset>/Release/logs/dcc_NNN.log."""
+    folder = os.path.join(os.path.dirname(paths.exe), 'logs')
+    try:
+        logs = [os.path.join(folder, n) for n in os.listdir(folder)
+                if n.startswith('dcc_') and n.endswith('.log')]
+    except OSError:
+        return None
+    return max(logs, key=os.path.getmtime) if logs else None
+
+
+def cmd_report(paths, args):
+    """logs/nacho-recomp-report.txt: the version, the PC, what the port's
+    folder has and the logs that matter, with the player's names hidden; and
+    GitHub's new issue page, filled in, to attach it to."""
+    redact = redactor(paths)
+    version = args.version or 'dev'
+    failed = args.failed or ''
+    # What the launcher showed, without where the log is: the report has it.
+    error = re.sub(r'\s*(The whole log is in|O registro completo está em) \S+\.?\s*$', '',
+                   redact(args.error or '').strip())
+    details, short = pc_details()
+    out = ['nacho-recomp problem report, %s' % time.strftime('%Y-%m-%d %H:%M'), '',
+           'Version: %s' % version]
+    if failed:
+        out.append('What failed: %s' % failed)
+    if error:
+        out.append('Message: %s' % error)
+    out += ['', '### PC']
+    out += ['%s: %s' % (k, v) for k, v in details]
+    try:
+        out.append('Free on the drive: %.1f GB' % (shutil.disk_usage(paths.root).free / 1024 ** 3))
+    except OSError:
+        pass
+    out += ['', '### Compiler']
+    tools = toolchain()
+    out.append('Visual Studio: %s' % (tools['visual_studio'] or 'not found'))
+    for name in ('clang', 'cmake', 'ninja'):
+        out.append('%s: %s (%s)' % (name, tools[name]['version'] or 'not found', tools[name]['path'] or '-'))
+    out += ['', '### The port\'s folder']
+    state = status(paths)
+    state['profiles'] = len(state['profiles'])  # how many, not who
+    for key in ('root', 'game', 'title_update', 'achievements', 'dlc', 'avatar_parts', 'avatar',
+                'avatar_awards', 'sounds', 'gamerpics', 'profiles', 'sdk', 'built'):
+        out.append('%s: %s' % (key, state[key]))
+    # The logs: the one of what failed, else all of them; the game's last one
+    # when the game is what failed, or when nothing in particular did.
+    logs = []
+    names = [failed] if failed in LOGGED else [] if failed == 'play' else list(LOGGED)
+    for name in names:
+        logs.append(os.path.join(paths.root, 'logs', name + '.log'))
+    launcher_log = os.path.join(paths.root, 'logs', 'launcher.log')
+    logs.append(launcher_log)
+    if failed in ('', 'play'):
+        logs.append(latest_game_log(paths))
+    for path in logs:
+        if not path or not os.path.isfile(path):
+            continue
+        lines, cut = read_tail(path, 300 if path == launcher_log else 2500)
+        out += ['', '### %s' % os.path.relpath(path, paths.root)]
+        if cut:
+            out.append('(%d lines before these are left out)' % cut)
+        out += lines
+    folder = os.path.join(paths.root, 'logs')
+    os.makedirs(folder, exist_ok=True)
+    report = os.path.join(folder, REPORT_NAME)
+    with open(report, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(redact('\n'.join(out)) + '\n')
+
+    # The issue: a title from what failed, and a body to fill in.
+    what = {'prepare': 'Prepare', 'build': 'Build', 'awards': 'Avatar awards', 'inspect': 'Looking for packages',
+            'play': 'The game'}.get(failed, failed.capitalize())
+    first = error.splitlines()[0] if error else ''
+    title = '[%s] %s' % (version, ('%s: %s' % (what, first) if what else first) or tr('Problem', 'Problema'))
+    body = '\n'.join([
+        '**%s**' % tr('What happened', 'O que aconteceu'),
+        error or '',
+        '',
+        '**%s**' % tr('What I was doing', 'O que eu estava fazendo'),
+        '',
+        '',
+        '**PC**: %s' % redact(short),
+        '**%s**: %s' % (tr('Version', 'Versão'), version),
+        '',
+        tr('Attach %s here: it is in the logs folder that just opened, with your gamertag and XUID hidden.',
+           'Anexe aqui o %s: ele está na pasta logs que acabou de abrir, com a sua gamertag e o XUID escondidos.')
+        % REPORT_NAME,
+    ])
+    url = ISSUES + '?' + urllib.parse.urlencode({'title': title[:150], 'body': body},
+                                                quote_via=urllib.parse.quote)
+    emit('result', file=report, folder=folder, url=url, lines=[
+        tr('Saved %s.', 'Salvo em %s.') % os.path.join('logs', REPORT_NAME),
+        tr('Your gamertags, XUIDs and Windows user name are hidden in it.',
+           'As suas gamertags, XUIDs e o nome do usuário do Windows ficam escondidos nele.'),
+        tr('The browser opens a new issue on GitHub: attach the file to it.',
+           'O navegador abre uma issue nova no GitHub: anexe o arquivo nela.')])
+
+
 COMMANDS = {
     'status': (cmd_status, 'what is ready and what is missing'),
     'toolchain': (cmd_toolchain, 'where the compiler and build tools are'),
@@ -1048,6 +1258,7 @@ COMMANDS = {
     'prepare': (cmd_prepare, 'prepares the game\'s files from the packages in a file or folder'),
     'build': (cmd_build, 'builds the port'),
     'awards': (cmd_awards, 'takes the avatar items the game awards out of the title update'),
+    'report': (cmd_report, 'saves logs/nacho-recomp-report.txt, to attach to an issue on GitHub'),
 }
 # The commands that do work, each with its file in logs/ (status, toolchain
 # and inspect only look, and the launcher runs them often).
@@ -1066,6 +1277,10 @@ def main():
             p.add_argument('path')
         if name == 'prepare':
             p.add_argument('--gamertag', help='the gamertag to import a profile with')
+        if name == 'report':
+            p.add_argument('--failed', help='the command that failed (prepare, build, play...)')
+            p.add_argument('--error', help='what it said')
+            p.add_argument('--version', help='the launcher\'s version')
     args = ap.parse_args()
     LANG = args.lang or system_language()
     paths = Paths(os.path.abspath(args.root))

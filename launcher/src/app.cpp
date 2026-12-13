@@ -192,6 +192,16 @@ const char* App::T(const char* en) const {
       {"Done.", "Pronto."},
       {"It didn't work.", "Não deu certo."},
       {"Took %s", "Levou %s"},
+      {"Report a problem", "Avisar de um problema"},
+      {"Saves a file with your PC's details and the latest logs, and opens a new issue on GitHub to attach it to.",
+       "Salva um arquivo com os dados do seu PC e os últimos registros, e abre uma issue nova no GitHub para "
+       "anexar."},
+      {"Report problem", "Avisar do problema"},
+      {"Making a report", "Montando o relatório"},
+      {"The game closed with an error", "O jogo fechou com um erro"},
+      {"It closed with code 0x%08X.", "Ele fechou com o código 0x%08X."},
+      {"Its log says what happened: Y makes a report with it.",
+       "O registro dele diz o que aconteceu: o Y monta um relatório com ele."},
       {"less than a minute left", "falta menos de um minuto"},
       {"about a minute left", "falta mais ou menos um minuto"},
       {"about %d min left", "faltam uns %d min"},
@@ -252,7 +262,11 @@ App::App(SDL_Window* window, const dcc::ui::Fonts& fonts, Setup setup, std::stri
   Build();
 }
 
-App::~App() = default;
+App::~App() {
+  if (game_) {
+    SDL_DestroyProcess(game_);  // only the launcher's hold on it: the game runs on
+  }
+}
 
 // Asks the script again what is ready.
 void App::Refresh() {
@@ -367,7 +381,10 @@ void App::Build() {
   system.tiles.push_back({T("About"), std::string("nacho-recomp ") + NACHO_VERSION,
                           Utf8(setup_.root), Do::kNothing, Pictogram::kGear});
   system.tiles.push_back({T("Log"), "", T("What the launcher's commands said, to see what went wrong."),
-                          Do::kShowLog, Pictogram::kPicture});
+                          Do::kShowLog, Pictogram::kPage});
+  system.tiles.push_back({T("Report a problem"), "",
+                          T("Saves a file with your PC's details and the latest logs, and opens a new issue on GitHub to attach it to."),
+                          Do::kReport, Pictogram::kAlert});
   system.tiles.push_back({T("Quit"), "", T("Closes the launcher."), Do::kQuit, Pictogram::kPower});
 
   for (Channel& channel : channels_) {
@@ -518,6 +535,11 @@ void App::TaskDone() {
     }
   } else if (d.command == "build") {
     d.next = Do::kPlay;
+  } else if (d.command == "report") {
+    // The folder with the file, then the new issue to attach it to.
+    const std::string folder = "file:///" + d.result["folder"].text();
+    SDL_OpenURL(folder.c_str());
+    SDL_OpenURL(d.result["url"].text().c_str());
   }
 }
 
@@ -561,6 +583,7 @@ void App::DialogNext() {
 
 // Takes what the commands said.
 void App::Pump() {
+  WatchGame();
   bool changed = false;
   auto take = [&](std::unique_ptr<Run>& run, Json* into) {
     if (!run) {
@@ -703,6 +726,11 @@ void App::OnEvent(const SDL_Event& event) {
         case SDLK_PAGEDOWN: case SDLK_TAB: ChangeChannel(1); break;
         case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: Activate(); break;
         case SDLK_ESCAPE: case SDLK_BACKSPACE: Back(); break;
+        case SDLK_Y:
+          if (dialog_ && CanReport(*dialog_)) {
+            ReportProblem();
+          }
+          break;
         default: break;
       }
       break;
@@ -729,6 +757,11 @@ void App::OnEvent(const SDL_Event& event) {
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: ChangeChannel(1); break;
         case SDL_GAMEPAD_BUTTON_SOUTH: Activate(); break;
         case SDL_GAMEPAD_BUTTON_EAST: Back(); break;
+        case SDL_GAMEPAD_BUTTON_NORTH:
+          if (dialog_ && CanReport(*dialog_)) {
+            ReportProblem();
+          }
+          break;
         default: break;
       }
       break;
@@ -838,6 +871,7 @@ void App::Activate() {
     case Do::kQuit: quit_ = true; break;
     case Do::kSearch: PickFolder(); break;
     case Do::kAvatars: OpenAvatars(); break;
+    case Do::kReport: ReportProblem(); break;
     case Do::kShowLog: {
       dialog_ = std::make_unique<Dialog>();
       dialog_->title = T("Everything the commands said");
@@ -895,20 +929,93 @@ void App::Play() {
   if (exe.empty()) {
     return;
   }
+  if (game_) {
+    return;  // it's running
+  }
   const std::string cwd = Utf8(setup_.root);
   const char* argv[] = {exe.c_str(), "--title.game_root=assets", nullptr};
   SDL_PropertiesID props = SDL_CreateProperties();
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv);
   SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, cwd.c_str());
-  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
-  SDL_Process* game = SDL_CreateProcessWithProperties(props);
+  // Not in the background, so how it ended can be read (WatchGame). It has
+  // no console and writes its log to a file, so nothing of it is read here.
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+  game_ = SDL_CreateProcessWithProperties(props);
   SDL_DestroyProperties(props);
-  if (!game) {
+  if (!game_) {
     log_.push_back(std::string("!! ") + SDL_GetError());
     return;
   }
-  SDL_DestroyProcess(game);  // it runs on by itself
+  log_.push_back("== Doritos Crash Course");
   SDL_MinimizeWindow(window_);
+}
+
+void App::WatchGame() {
+  int code = 0;
+  if (!game_ || !SDL_WaitProcess(game_, false, &code)) {
+    return;
+  }
+  SDL_DestroyProcess(game_);
+  game_ = nullptr;
+  if (code == 0) {
+    return;
+  }
+  // A crash ends it with the exception's code (0xC0000005 and such).
+  char text[96];
+  std::snprintf(text, sizeof(text), T("It closed with code 0x%08X."), unsigned(code));
+  log_.push_back(std::string("!! ") + text);
+  if (task_ && task_->running()) {
+    return;  // a command is in front: the log has it
+  }
+  if (avatars_) {
+    CloseAvatars();
+  }
+  CloseDialog();
+  dialog_ = std::make_unique<Dialog>();
+  dialog_->command = "play";
+  dialog_->title = T("The game closed with an error");
+  dialog_->error = text;
+  dialog_->lines = {T("Its log says what happened: Y makes a report with it.")};
+  dialog_->done = true;
+  SDL_RestoreWindow(window_);
+  SDL_RaiseWindow(window_);
+  if (sounds_) {
+    sounds_->Play(Sound::kInactive);
+  }
+}
+
+bool App::CanReport(const Dialog& d) {
+  return d.done && !d.ok && d.command != "report" && !d.error.empty();
+}
+
+void App::ReportProblem() {
+  if (task_ && task_->running()) {
+    return;
+  }
+  std::vector<std::string> args = {"report", std::string("--version=") + NACHO_VERSION};
+  if (dialog_ && CanReport(*dialog_)) {
+    if (sounds_) {
+      sounds_->Play(Sound::kSelect);
+    }
+    args.push_back("--failed=" + dialog_->command);
+    args.push_back("--error=" + dialog_->error);
+  }
+  WriteLauncherLog();
+  StartTask(T("Making a report"), std::move(args));
+}
+
+// What System -> Log shows, for the report: logs/launcher.log.
+void App::WriteLauncherLog() const {
+  const std::filesystem::path folder = setup_.root / "logs";
+  std::error_code ec;
+  std::filesystem::create_directories(folder, ec);
+  std::ofstream out(folder / "launcher.log", std::ios::binary);
+  out << "nacho-launcher " << NACHO_VERSION << "\n";
+  for (const std::string& line : log_) {
+    out << line << "\n";
+  }
 }
 
 void App::Mouse() {
@@ -926,11 +1033,13 @@ void App::Mouse() {
     // Under a dialog, only its own.
     const auto first = hint_rects_.begin() + std::ptrdiff_t(dialog_ ? std::min(dialog_hints_, hint_rects_.size()) : 0);
     for (auto it = hint_rects_.rbegin(); it != std::make_reverse_iterator(first); ++it) {
-      if (inside(it->second) && (it->first == 'A' || it->first == 'B')) {
+      if (inside(it->second) && (it->first == 'A' || it->first == 'B' || it->first == 'Y')) {
         if (it->first == 'A') {
           Activate();
-        } else {
+        } else if (it->first == 'B') {
           Back();
+        } else if (dialog_ && CanReport(*dialog_)) {
+          ReportProblem();
         }
         return;
       }
@@ -1884,11 +1993,10 @@ void App::DrawLegend(ImDrawList* dl) {
 }
 
 // "4:05 · about 6 min left" while a command works (the guess counting down
-// between nacho_setup.py's), "Took 12:30" when it's done. Nothing for the
-// quick look for packages.
+// between nacho_setup.py's), "Took 12:30" when it's done.
 std::string App::DialogClock(const Dialog& d) const {
-  if (d.command == "inspect") {
-    return {};
+  if (d.command.empty() || d.command == "inspect" || d.command == "play" || d.command == "report") {
+    return {};  // quick, or not a command (the log, the game that closed)
   }
   const std::string spent = Clock((d.done ? d.ended_at : Now()) - d.started_at);
   char text[96];
@@ -2022,6 +2130,9 @@ void App::DrawDialog(ImDrawList* dl, ImVec2 size) {
     Hint(dl, &hx, hy, 'B', T("Close"), false);
   } else if (d.done) {
     Hint(dl, &hx, hy, 'A', T("Close"), false);
+    if (CanReport(d)) {
+      Hint(dl, &hx, hy, 'Y', T("Report problem"), false);
+    }
   } else {
     Hint(dl, &hx, hy, 'B', T("Cancel"), false);
   }

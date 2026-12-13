@@ -31,6 +31,7 @@
 #include "sounds.h"
 
 union SDL_Event;
+struct SDL_Process;
 struct SDL_Window;
 
 namespace nacho {
@@ -51,7 +52,7 @@ class App {
 
  private:
   enum ChannelId { kPlay, kFiles, kBuild, kSystem, kChannelCount };
-  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare };
+  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare, kReport };
   enum class Look { kAction, kGame, kStatus };
   enum class State { kNone, kReady, kMissing, kOptional };
   // The tiles that show the player's own pictures, when there are some, in
@@ -153,6 +154,14 @@ class App {
   void Mouse();
   void PickFolder();
   void Play();
+  // The game, while it runs: when it closes with an error, a dialog says so.
+  void WatchGame();
+  // A command that failed, the game that closed with an error, or System's
+  // "Report a problem": a file with the PC's details and the logs, and a new
+  // issue on GitHub to attach it to.
+  static bool CanReport(const Dialog& d);
+  void ReportProblem();
+  void WriteLauncherLog() const;
   void OpenAvatars();
   void CloseAvatars();
   void AvatarProfile(int dir);
@@ -201,6 +210,8 @@ class App {
   // The command in front, and its dialog.
   std::unique_ptr<Run> task_;
   std::unique_ptr<Dialog> dialog_;
+  // The game the launcher started, while it runs.
+  SDL_Process* game_ = nullptr;
 
   Channel channels_[kChannelCount];
   int channel_ = kPlay;

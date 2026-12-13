@@ -340,6 +340,7 @@ Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `d
 | The launcher | **System → Log** | All its commands said since it opened |
 | Prepare, Build and the avatar awards | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | Their last run, whole; the run before is in `*.previous.log` |
 | The game | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | One for each time the game runs; the highest number is the latest |
+| A report | `logs\nacho-recomp-report.txt` | The version, the PC and the logs that matter, made by **Report problem** (below) |
 
 When something fails, the launcher's message ends saying which log has all of it.
 
@@ -361,15 +362,17 @@ When something fails, the launcher's message ends saying which log has all of it
 
 ### Reporting a problem
 
-Open an [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) with:
+When a step fails, or the game closes with an error, the launcher's message has **Y Report problem**, and
+**System → Report a problem** does the same at any time. It saves `logs\nacho-recomp-report.txt` with the version,
+your Windows, processor, graphics card and memory, what the folder has, and the logs that matter (that step's, or the
+game's last one), with your gamertags, XUIDs and Windows user name hidden. Then it opens the folder and a new issue
+on GitHub, already filled in: write what you were doing, attach the file and send it.
 
-- what you did and what happened;
-- the version (0.1.2, say), and your processor, graphics card and memory;
-- the log of that step: `logs\prepare.log` for Prepare, `logs\build.log` for the build, the latest `dcc_NNN.log` for
-  the game.
+Without the launcher, open an [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) with what you did
+and what happened, the version, your processor, graphics card and memory, and the log of that step. The logs can
+have your gamertag and your profile's XUID (`E000...`): replace them if you'd rather keep them to yourself.
 
-The logs can have your gamertag and your profile's XUID (`E000...`): replace them if you'd rather keep them to
-yourself. Never attach the game's files, your profile, a NAND dump or a keyvault.
+Never attach the game's files, your profile, a NAND dump or a keyvault.
 
 ## Project layout
 

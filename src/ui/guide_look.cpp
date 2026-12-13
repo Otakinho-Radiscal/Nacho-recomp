@@ -240,6 +240,30 @@ void DrawPictogram(ImDrawList* dl, Pictogram kind, ImVec2 c, float size, ImU32 i
       dl->AddCircle(c, 0.36f * u, ink, 32, 0.12f * u);
       dl->AddCircleFilled(c, 0.10f * u, ink, 16);
       break;
+    case Pictogram::kPage: {
+      // A sheet with its corner folded down, and three lines written on it.
+      const float l = c.x - 0.30f * u, r = c.x + 0.30f * u, t = c.y - 0.40f * u, b = c.y + 0.40f * u;
+      const float fold = 0.20f * u;
+      dl->PathLineTo({l, t});
+      dl->PathLineTo({r - fold, t});
+      dl->PathLineTo({r, t + fold});
+      dl->PathLineTo({r, b});
+      dl->PathLineTo({l, b});
+      dl->PathStroke(ink, ImDrawFlags_Closed, 0.08f * u);
+      dl->AddTriangleFilled({r - fold, t}, {r, t + fold}, {r - fold, t + fold}, ink);
+      for (int i = 0; i < 3; ++i) {
+        const float y = c.y - 0.04f * u + float(i) * 0.15f * u;
+        dl->AddLine({l + 0.13f * u, y}, {r - 0.13f * u, y}, ink, 0.07f * u);
+      }
+      break;
+    }
+    case Pictogram::kAlert:
+      // An exclamation mark in a ring.
+      dl->AddCircle(c, 0.38f * u, ink, 32, 0.09f * u);
+      dl->AddRectFilled({c.x - 0.055f * u, c.y - 0.23f * u}, {c.x + 0.055f * u, c.y + 0.07f * u}, ink,
+                        0.03f * u);
+      dl->AddCircleFilled({c.x, c.y + 0.18f * u}, 0.065f * u, ink, 12);
+      break;
     default:
       break;
   }
