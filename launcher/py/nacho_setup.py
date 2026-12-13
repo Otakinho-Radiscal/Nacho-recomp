@@ -104,8 +104,23 @@ def step(id, title):
     emit('step', id=id, title=title)
 
 
-def progress(value, text=''):
-    emit('progress', value=round(max(0.0, min(1.0, value)), 4), text=text)
+def progress(value, text='', remaining=None):
+    """How far it is, and |remaining|, the seconds it thinks are left, when it
+    can tell."""
+    fields = {'value': round(max(0.0, min(1.0, value)), 4), 'text': text}
+    if remaining is not None:
+        fields['remaining'] = int(round(max(0.0, remaining)))
+    emit('progress', **fields)
+
+
+def duration(seconds):
+    """12 min 30 s, 1 h 05 min, 40 s."""
+    seconds = int(round(seconds))
+    if seconds >= 3600:
+        return '%d h %02d min' % (seconds // 3600, seconds % 3600 // 60)
+    if seconds >= 60:
+        return '%d min %02d s' % (seconds // 60, seconds % 60)
+    return '%d s' % seconds
 
 
 def log(text):
@@ -833,13 +848,32 @@ def build_environment():
 
 class BuildProgress:
     """Ninja's [done/total] lines as the launcher's bar, a few times a second,
-    and the build's stages as its steps."""
+    and the build's stages as its steps. While compiling, how long is left:
+    the game's files take about the same time each, and Ninja compiles as many
+    at once all along, so the pace so far says when the rest will be done."""
     LINE = re.compile(r'^\[(\d+)/(\d+)\]\s*(.*)$')
 
     def __init__(self, note=''):
         self.stage = None
         self.shown = 0.0
         self.note = note  # after each stage's title
+        self.since = None   # (time, done) when compiling started
+        self.finish = None  # when it thinks compiling ends, eased
+
+    def remaining(self, now, done, total):
+        """Seconds left compiling, or None until it has seen enough to tell."""
+        if self.stage != 'compile':
+            return None
+        if self.since is None:
+            self.since = (now, done)
+            return None
+        t0, d0 = self.since
+        if done - d0 < max(8, (total - d0) // 40) or now - t0 < 20:
+            return None  # the first ones are the small files: too early
+        guess = now + (now - t0) / (done - d0) * (total - done)
+        # Eased, so it doesn't jump with each file.
+        self.finish = guess if self.finish is None else self.finish * 0.85 + guess * 0.15
+        return self.finish - now
 
     def __call__(self, line):
         m = self.LINE.match(line)
@@ -854,11 +888,12 @@ class BuildProgress:
                          'compile': tr('Compiling', 'Compilando'),
                          'link': tr('Linking', 'Juntando tudo')}[stage] + self.note)
         now = time.monotonic()
+        left = self.remaining(now, done, total)
         if now - self.shown > 0.25 or done == total:
             self.shown = now
             # The file, not its whole path.
             name = what.split(' ')[-1].replace('\\', '/').rsplit('/', 1)[-1]
-            progress(done / max(1, total), '[%d/%d] %s' % (done, total, name))
+            progress(done / max(1, total), '[%d/%d] %s' % (done, total, name), left)
         return True
 
 
@@ -917,6 +952,7 @@ def fix_future_times(paths):
 def cmd_build(paths, args):
     """The README's step 4: configure with CMake and build the Release
     configuration with Ninja, in Visual Studio's environment."""
+    started = time.monotonic()
     step('check', tr('Checking what the build needs', 'Conferindo o que a compilação precisa'))
     if not os.path.isfile(paths.xex):
         raise SetupError(tr('The game is not in assets/ yet: look for it in Game files first.',
@@ -981,7 +1017,9 @@ def cmd_build(paths, args):
         raise SetupError(tr('The build ended without %s.', 'A compilação terminou sem o %s.')
                          % os.path.basename(paths.exe))
     progress(1.0)
-    emit('result', built=True, exe=paths.exe)
+    took = time.monotonic() - started
+    log(tr('Built in %s.', 'Compilou em %s.') % duration(took))
+    emit('result', built=True, exe=paths.exe, seconds=int(round(took)))
 
 
 # ---------------------------------------------------------------------------

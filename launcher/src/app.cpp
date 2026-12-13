@@ -28,6 +28,18 @@ constexpr float kRowX = 92.0f, kRowY = 196.0f;
 
 double Now() { return double(SDL_GetTicksNS()) / 1e9; }
 
+// 4:05, or 1:02:30.
+std::string Clock(double seconds) {
+  const int s = std::max(0, int(seconds));
+  char text[32];
+  if (s >= 3600) {
+    std::snprintf(text, sizeof(text), "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+  } else {
+    std::snprintf(text, sizeof(text), "%d:%02d", s / 60, s % 60);
+  }
+  return text;
+}
+
 float Ease(float t) {
   t = std::clamp(t, 0.0f, 1.0f);
   return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
@@ -119,8 +131,10 @@ const char* App::T(const char* en) const {
       {"Who plays: pick one when the game starts.",
        "Quem joga: escolha um quando o jogo abrir."},
       {"Look in a folder", "Procurar numa pasta"},
-      {"Pick your console's drive, a USB stick or a folder: the launcher finds the packages in it.",
-       "Escolha o HD do console, um pendrive ou uma pasta: o launcher acha os pacotes nela."},
+      {"Pick your console's drive, a USB stick or a folder: the launcher finds the packages in it. Only the game "
+       "is needed; the others add to it.",
+       "Escolha o HD do console, um pendrive ou uma pasta: o launcher acha os pacotes nela. Só o jogo é "
+       "necessário; os outros acrescentam."},
       {"Ready", "Pronto"},
       {"Missing", "Falta"},
       {"Not there", "Não tem"},
@@ -132,18 +146,24 @@ const char* App::T(const char* en) const {
       {"Avatars", "Avatares"},
       {"Guide sounds", "Sons do guia"},
       {"Gamer pictures", "Imagens do jogador"},
-      {"The game itself, from its Xbox Live Arcade package. Needed.",
-       "O jogo em si, do pacote da Xbox Live Arcade. Necessário."},
-      {"Version 1.1 of the game, with the City Lights achievements.",
-       "A versão 1.1 do jogo, com as conquistas da City Lights."},
-      {"London and Vegas. Needs the title update.",
-       "Londres e Vegas. Precisa do title update."},
-      {"The avatar parts, from the console's system update, and your avatar, from your profile.",
-       "As peças de avatar, da atualização do sistema do console, e o seu avatar, do seu perfil."},
-      {"The console's guide sounds, from its system update.",
-       "Os sons do guia do console, da atualização do sistema."},
-      {"The pictures every Xbox 360 came with, from its system update.",
-       "As imagens que vinham em todo Xbox 360, da atualização do sistema."},
+      {"The game's Xbox Live Arcade package, from Content\\0000000000000000\\58410A71\\000D0000 on your "
+       "console. Needed.",
+       "O pacote Xbox Live Arcade do jogo, de Content\\0000000000000000\\58410A71\\000D0000 no seu console. "
+       "Necessário."},
+      {"Version 1.1: the City Lights achievements and the avatar awards. Its package is in "
+       "Content\\0000000000000000\\58410A71\\000B0000.",
+       "A versão 1.1: as conquistas da City Lights e os prêmios de avatar. O pacote fica em "
+       "Content\\0000000000000000\\58410A71\\000B0000."},
+      {"London and Vegas, from Content\\0000000000000000\\58410A71\\00000002. Needs the title update.",
+       "Londres e Vegas, de Content\\0000000000000000\\58410A71\\00000002. Precisa do title update."},
+      {"The avatar parts come from the system update 17559 (the USB one, $SystemUpdate), and your avatar "
+       "from your profile (Content\\E000...\\FFFE07D1\\00010000).",
+       "As peças de avatar vêm da atualização do sistema 17559 (a de USB, $SystemUpdate), e o seu avatar, "
+       "do seu perfil (Content\\E000...\\FFFE07D1\\00010000)."},
+      {"The console's guide sounds, from the system update 17559 ($SystemUpdate).",
+       "Os sons do guia do console, da atualização do sistema 17559 ($SystemUpdate)."},
+      {"The pictures every Xbox 360 came with, from the system update 17559 ($SystemUpdate).",
+       "As imagens que vinham em todo Xbox 360, da atualização do sistema 17559 ($SystemUpdate)."},
       {"Build now", "Compilar agora"},
       {"Turns the game into a PC program. The first time takes a few minutes.",
        "Transforma o jogo num programa de PC. Da primeira vez leva alguns minutos."},
@@ -171,6 +191,11 @@ const char* App::T(const char* en) const {
       {"Working...", "Trabalhando..."},
       {"Done.", "Pronto."},
       {"It didn't work.", "Não deu certo."},
+      {"Took %s", "Levou %s"},
+      {"less than a minute left", "falta menos de um minuto"},
+      {"about a minute left", "falta mais ou menos um minuto"},
+      {"about %d min left", "faltam uns %d min"},
+      {"about %d h %02d min left", "faltam umas %d h %02d min"},
       {"Looking for packages", "Procurando os pacotes"},
       {"Building", "Compilando"},
       {"Nothing found here.", "Nada encontrado aqui."},
@@ -182,8 +207,10 @@ const char* App::T(const char* en) const {
       {"No profile yet", "Nenhum perfil ainda"},
       {"Who plays: pick one when the game starts. See their avatars here.",
        "Quem joga: escolha um quando o jogo abrir. Veja os avatares deles aqui."},
-      {"The avatar parts, from the console's system update, and your avatar, from your profile. See it in 3D here.",
-       "As peças de avatar, da atualização do sistema do console, e o seu avatar, do seu perfil. Veja ele em 3D aqui."},
+      {"The avatar parts come from the system update 17559 (the USB one, $SystemUpdate), and your avatar "
+       "from your profile (Content\\E000...\\FFFE07D1\\00010000). See it in 3D here.",
+       "As peças de avatar vêm da atualização do sistema 17559 (a de USB, $SystemUpdate), e o seu avatar, "
+       "do seu perfil (Content\\E000...\\FFFE07D1\\00010000). Veja ele em 3D aqui."},
       {"Avatar", "Avatar"},
       {"Your avatar", "Seu avatar"},
       {"Wave", "Acenar"},
@@ -272,31 +299,36 @@ void App::Build() {
   files.title = T("Game files");
   files.tiles.clear();
   files.tiles.push_back({T("Look in a folder"), "",
-                         T("Pick your console's drive, a USB stick or a folder: the launcher finds the packages in it."),
+                         T("Pick your console's drive, a USB stick or a folder: the launcher finds the packages in it. Only the game "
+                           "is needed; the others add to it."),
                          Do::kSearch, Pictogram::kFolder, Look::kAction});
   const bool game = ready("game");
   files.tiles.push_back({"Doritos Crash Course", said(game, T("Extracted"), T("Missing")),
-                         T("The game itself, from its Xbox Live Arcade package. Needed."), Do::kNothing,
+                         T("The game's Xbox Live Arcade package, from Content\\0000000000000000\\58410A71\\000D0000 on your "
+                           "console. Needed."), Do::kNothing,
                          Pictogram::kDisc, Look::kStatus, state(game, true)});
   files.tiles.push_back({T("Title update"), said(ready("title_update"), T("Applied"), T("Not there")),
-                         T("Version 1.1 of the game, with the City Lights achievements."), Do::kNothing,
+                         T("Version 1.1: the City Lights achievements and the avatar awards. Its package is in "
+                           "Content\\0000000000000000\\58410A71\\000B0000."), Do::kNothing,
                          Pictogram::kRefresh, Look::kStatus, state(ready("title_update"), false)});
   files.tiles.push_back({T("City Lights DLC"), said(ready("dlc"), T("Installed"), T("Not there")),
-                         T("London and Vegas. Needs the title update."), Do::kNothing,
+                         T("London and Vegas, from Content\\0000000000000000\\58410A71\\00000002. Needs the title update."), Do::kNothing,
                          Pictogram::kDisc, Look::kStatus, state(ready("dlc"), false)});
   files.tiles.push_back({T("Avatars"), said(avatars, T("Ready"), T("Not there")),
-                         avatars ? T("The avatar parts, from the console's system update, and your avatar, from your profile. See it in 3D here.")
-                                 : T("The avatar parts, from the console's system update, and your avatar, from your profile."),
+                         avatars ? T("The avatar parts come from the system update 17559 (the USB one, $SystemUpdate), and your avatar "
+                                     "from your profile (Content\\E000...\\FFFE07D1\\00010000). See it in 3D here.")
+                                 : T("The avatar parts come from the system update 17559 (the USB one, $SystemUpdate), and your avatar "
+                                     "from your profile (Content\\E000...\\FFFE07D1\\00010000)."),
                          avatars ? Do::kAvatars : Do::kNothing, Pictogram::kShirt, Look::kStatus,
                          state(avatars, false)});
   files.tiles.back().art = Art::kAvatar;
   files.tiles.push_back({T("Guide sounds"),
                          !known ? "" : count("sounds") ? std::to_string(count("sounds")) : T("Not there"),
-                         T("The console's guide sounds, from its system update."), Do::kNothing,
+                         T("The console's guide sounds, from the system update 17559 ($SystemUpdate)."), Do::kNothing,
                          Pictogram::kPlay, Look::kStatus, state(count("sounds") > 0, false)});
   files.tiles.push_back({T("Gamer pictures"),
                          !known ? "" : count("gamerpics") ? std::to_string(count("gamerpics")) : T("Not there"),
-                         T("The pictures every Xbox 360 came with, from its system update."),
+                         T("The pictures every Xbox 360 came with, from the system update 17559 ($SystemUpdate)."),
                          Do::kNothing, Pictogram::kPicture, Look::kStatus,
                          state(count("gamerpics") > 0, false)});
   files.tiles.back().art = Art::kGamerPictures;
@@ -459,6 +491,7 @@ void App::StartTask(const std::string& title, std::vector<std::string> args) {
   dialog_->source = args.size() > 1 ? args[1] : "";
   dialog_->title = title;
   dialog_->step = T("Working...");
+  dialog_->started_at = Now();
   log_.push_back("== " + title);
   task_ = std::make_unique<Run>(setup_, args);
 }
@@ -573,9 +606,13 @@ void App::Pump() {
       if (type == "step") {
         dialog_->step = event["title"].text();
         dialog_->progress = -1.0f;
+        dialog_->left = -1.0;  // a new step: no guess yet
         log_.push_back("-- " + dialog_->step);
       } else if (type == "progress") {
         dialog_->progress = float(event["value"].number());
+        const Json& left = event["remaining"];
+        dialog_->left = left.type() == Json::Type::kNumber ? left.number() : -1.0;
+        dialog_->left_at = Now();
         if (!event["text"].text().empty()) {
           dialog_->lines.push_back(event["text"].text());
         }
@@ -594,6 +631,7 @@ void App::Pump() {
     }
     if (!task_->running() && !dialog_->done) {
       dialog_->done = true;
+      dialog_->ended_at = Now();
       dialog_->ok = task_->ok();
       if (dialog_->ok) {
         dialog_->progress = 1.0f;
@@ -1845,6 +1883,36 @@ void App::DrawLegend(ImDrawList* dl) {
   Hint(dl, &x, y, 'B', T("Back"), true);
 }
 
+// "4:05 · about 6 min left" while a command works (the guess counting down
+// between nacho_setup.py's), "Took 12:30" when it's done. Nothing for the
+// quick look for packages.
+std::string App::DialogClock(const Dialog& d) const {
+  if (d.command == "inspect") {
+    return {};
+  }
+  const std::string spent = Clock((d.done ? d.ended_at : Now()) - d.started_at);
+  char text[96];
+  if (d.done) {
+    std::snprintf(text, sizeof(text), T("Took %s"), spent.c_str());
+    return text;
+  }
+  if (d.left < 0.0) {
+    return spent;
+  }
+  const double left = std::max(0.0, d.left - (Now() - d.left_at));
+  if (left < 60.0) {
+    std::snprintf(text, sizeof(text), "%s", T("less than a minute left"));
+  } else if (left < 90.0) {
+    std::snprintf(text, sizeof(text), "%s", T("about a minute left"));
+  } else if (left < 3600.0) {
+    std::snprintf(text, sizeof(text), T("about %d min left"), int(left / 60.0 + 0.5));
+  } else {
+    const int minutes = int(left / 60.0 + 0.5);
+    std::snprintf(text, sizeof(text), T("about %d h %02d min left"), minutes / 60, minutes % 60);
+  }
+  return spent + "  \xc2\xb7  " + text;
+}
+
 // A command at work, in a blade of the guide over the dashboard: its step, a
 // bar of lime glass for how far it is, and the last of what it said. When it
 // ends, what it found or why it failed.
@@ -1862,8 +1930,16 @@ void App::DrawDialog(ImDrawList* dl, ImVec2 size) {
   y += S(36);
   const char* state = !d.done ? nullptr : d.ok ? T("Done.") : T("It didn't work.");
   const std::string step = state ? std::string(state) : d.step;
+  // On its right, the time it has taken and the time left.
+  const std::string clock = DialogClock(d);
+  float step_w = w;
+  if (!clock.empty()) {
+    const float cw = fonts_.Measure(false, S(17), clock.c_str()).x;
+    dl->AddText(fonts_.Get(false), S(17), {x + w - cw, y + S(2)}, C(170, 180, 192), clock.c_str());
+    step_w = w - cw - S(18);
+  }
   dl->AddText(fonts_.Get(false), S(19), {x, y}, d.done && !d.ok ? C(255, 150, 140) : C(214, 220, 228),
-              fonts_.Fit(false, S(19), step, w).c_str());
+              fonts_.Fit(false, S(19), step, step_w).c_str());
   y += S(30);
   if (d.progress >= 0.0f || !d.done) {
     // The track, then the glass up to how far it is (a sweep while it can't tell).

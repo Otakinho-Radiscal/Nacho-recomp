@@ -83,6 +83,10 @@ class App {
     std::string title;
     std::string step;
     float progress = -1.0f;  // none
+    // How long it has taken (Now() when it started, and when it ended), and
+    // how long nacho_setup.py thinks is left (seconds, at left_at), or -1.
+    double started_at = 0.0, ended_at = -1.0;
+    double left = -1.0, left_at = 0.0;
     std::vector<std::string> lines;
     std::string error;
     Json result;
@@ -178,6 +182,7 @@ class App {
   void DrawAvatarScreen(ImDrawList* dl);
   void DrawLegend(ImDrawList* dl);
   void DrawDialog(ImDrawList* dl, ImVec2 size);
+  std::string DialogClock(const Dialog& d) const;
   void Hint(ImDrawList* dl, float* x, float y, char button, const char* text, bool on_light);
 
   SDL_Window* window_;
