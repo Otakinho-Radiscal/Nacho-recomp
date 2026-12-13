@@ -23,6 +23,7 @@
 - [Recursos](#recursos)
 - [Como os avatares funcionam](#como-os-avatares-funcionam)
 - [Como usar](#como-usar)
+- [Problemas e registros](#problemas-e-registros)
 - [Estrutura](#estrutura)
 - [Ferramentas](#ferramentas)
 - [Roadmap](#roadmap)
@@ -143,6 +144,21 @@ precisam: se você jogar em algo parecido, conte como foi numa
 
 Sem a atualização de sistema, os jogadores ganham avatares aleatórios, o guia fica mudo e a única imagem do jogador
 é a do avatar; sem perfil, você cria um no jogo.
+
+Os arquivos pelo nome, como ficam no console. O launcher reconhece um pacote pelo que tem dentro, então uma cópia
+renomeada também serve.
+
+| O quê | Arquivo |
+|---|---|
+| O jogo | `58410A71\000D0000\AC156E0F6A8E78FA306375D57C1210050E46DE4E58` |
+| O title update | `58410A71\000B0000\tu00000001_00000000` |
+| A DLC City Lights | `58410A71\00000002\5C5E4648EC4191422AD927380710447E3968017158` |
+| A atualização de sistema: sons e imagens do jogador | `$SystemUpdate\su20076000_00000000` |
+| A atualização de sistema: peças de avatar | `$SystemUpdate\FFFE07DF00000002` |
+| O seu perfil | `FFFE07D1\00010000\E000...`, com o nome do XUID do seu perfil |
+
+**Região:** o port foi feito a partir da versão World, e o XEX dela está marcado para todas as regiões
+(`0xFFFFFFFF`). Uma cópia de um console de qualquer região deve funcionar, e nada no port confere a região.
 
 O nacho-recomp nunca precisa de dump da NAND, keyvault, chaves do console ou conta da Microsoft, e ninguém deve
 pedir isso a você. Guarde isso só pra você.
@@ -317,6 +333,46 @@ Opções úteis: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolu
 `--log.level=debug`.
 
 As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, ao lado do `dcc.exe`.
+
+## Problemas e registros
+
+### Registros
+
+| O quê | Onde | O que tem |
+|---|---|---|
+| O launcher | **Sistema → Registro** | Tudo o que os comandos dele disseram desde que abriu |
+| Preparar, Compilar e os prêmios de avatar | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | A última execução, inteira; a anterior fica em `*.previous.log` |
+| O jogo | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | Um para cada vez que o jogo abre; o número mais alto é o mais recente |
+
+Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem tudo.
+
+### Erros comuns
+
+| Mensagem | O que fazer |
+|---|---|
+| Não achei o Visual Studio com o componente Clang. | Instale o Visual Studio 2026 com *Desenvolvimento para desktop com C++*, e o *Compilador C++ Clang para Windows* em *Componentes individuais*. |
+| Falta: ... | O canal **Compilar** mostra o que falta: o compilador, ou o CMake e o Ninja, que vêm com o Visual Studio. |
+| Nada que o port usa está em ... | Essa pasta não tem nenhum dos arquivos acima: escolha a pasta `Content` do HD do console, ou a pasta com as suas cópias. |
+| O jogo ainda não está em assets/: procure ele em Arquivos do jogo antes. | **Arquivos do jogo → Procurar numa pasta** e depois **Preparar**, antes de compilar. |
+| "..." não serve de gamertag aqui | Até 15 letras, números e espaços, começando com uma letra. |
+| Esse AvatarAssetPack.toc é de uma versão que o port não lê. | Use as peças de avatar da atualização de sistema 17559 (`FFFE07DF00000002`). |
+| O PyPI não respondeu: tem internet? | O cryptography e o PyAV vêm da internet na primeira vez que são usados. Sem eles o title update é aplicado do mesmo jeito, só que mais devagar, e os sons do guia ficam de fora: rode o **Preparar** de novo quando tiver internet. |
+| O dcc.exe está aberto: feche o jogo e tente de novo. | Feche o jogo e compile de novo. |
+| O compilador travou mesmo compilando um arquivo de cada vez. | Feche outros programas, veja se o disco tem espaço livre e compile de novo. Se continuar, abra uma issue com o `logs\build.log`. |
+| cmake.exe parou com um erro (1). | As linhas logo acima no registro dizem o motivo, e o `logs\build.log` tem tudo. |
+| O Windows protegeu o computador | O instalador ainda não é assinado: **Mais informações → Executar assim mesmo**. |
+
+### Avisando de um problema
+
+Abra uma [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) com:
+
+- o que você fez e o que aconteceu;
+- a versão (0.1.2, por exemplo), e o seu processador, placa de vídeo e memória;
+- o registro daquele passo: `logs\prepare.log` para o Preparar, `logs\build.log` para a compilação, o
+  `dcc_NNN.log` mais recente para o jogo.
+
+Os registros podem ter a sua gamertag e o XUID do seu perfil (`E000...`): troque eles se preferir não mostrar.
+Nunca anexe os arquivos do jogo, o seu perfil, um dump da NAND ou uma keyvault.
 
 ## Estrutura
 

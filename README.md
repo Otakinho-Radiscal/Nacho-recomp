@@ -23,6 +23,7 @@
 - [Features](#features)
 - [How avatars work](#how-avatars-work)
 - [Getting started](#getting-started)
+- [Troubleshooting](#troubleshooting)
 - [Project layout](#project-layout)
 - [Tools](#tools)
 - [Roadmap](#roadmap)
@@ -141,6 +142,21 @@ if you play on something close to it, tell us how it went in an
 
 Without the system update the players get random avatars, the guide has no sounds and the only gamer picture is
 the avatar's; without a profile you make one in the game.
+
+The files by name, as they are on the console. The launcher knows a package by what is inside it, so a copy that
+was renamed works too.
+
+| What | File |
+|---|---|
+| The game | `58410A71\000D0000\AC156E0F6A8E78FA306375D57C1210050E46DE4E58` |
+| The title update | `58410A71\000B0000\tu00000001_00000000` |
+| The City Lights DLC | `58410A71\00000002\5C5E4648EC4191422AD927380710447E3968017158` |
+| The system update: sounds and gamer pictures | `$SystemUpdate\su20076000_00000000` |
+| The system update: avatar parts | `$SystemUpdate\FFFE07DF00000002` |
+| Your profile | `FFFE07D1\00010000\E000...`, named after your profile's XUID |
+
+**Region:** the port was made from the World release, and its XEX is marked for every region (`0xFFFFFFFF`). A copy
+from a console of any region should work, and nothing in the port checks the region.
 
 nacho-recomp never needs a NAND dump, a keyvault, the console's keys or a Microsoft account, and nobody should
 ever ask you for them. Keep them to yourself.
@@ -314,6 +330,46 @@ Useful options: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolut
 `--log.level=debug`.
 
 Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `dcc.exe`.
+
+## Troubleshooting
+
+### Logs
+
+| What | Where | What's in it |
+|---|---|---|
+| The launcher | **System → Log** | All its commands said since it opened |
+| Prepare, Build and the avatar awards | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | Their last run, whole; the run before is in `*.previous.log` |
+| The game | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | One for each time the game runs; the highest number is the latest |
+
+When something fails, the launcher's message ends saying which log has all of it.
+
+### Common errors
+
+| Message | What to do |
+|---|---|
+| Visual Studio with the Clang component was not found. | Install Visual Studio 2026 with *Desktop development with C++*, and *C++ Clang Compiler for Windows* in *Individual components*. |
+| Missing: ... | The **Build** channel shows what is missing: the compiler, or CMake and Ninja, which come with Visual Studio. |
+| Nothing the port uses is in ... | That folder has none of the files above: pick the console drive's `Content` folder, or the folder with your copies. |
+| The game is not in assets/ yet: look for it in Game files first. | **Game files → Look in a folder**, then **Prepare**, before building. |
+| "..." can't be a gamertag here | Up to 15 letters, digits and spaces, starting with a letter. |
+| That AvatarAssetPack.toc is of a version the port does not read. | Use the avatar parts of the system update 17559 (`FFFE07DF00000002`). |
+| PyPI did not answer: is there internet? | cryptography and PyAV come from the internet the first time they are needed. Without them the title update still applies, only slower, and the guide's sounds are skipped: run **Prepare** again once online. |
+| dcc.exe is open: close the game and try again. | Close the game, then build again. |
+| The compiler crashed even with one file at a time. | Close other programs, check that the drive has free space and build again. If it keeps happening, open an issue with `logs\build.log`. |
+| cmake.exe stopped with an error (1). | The lines just above it in the log say why, and `logs\build.log` has all of it. |
+| Windows protected your PC | The installer isn't signed yet: **More info → Run anyway**. |
+
+### Reporting a problem
+
+Open an [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues) with:
+
+- what you did and what happened;
+- the version (0.1.2, say), and your processor, graphics card and memory;
+- the log of that step: `logs\prepare.log` for Prepare, `logs\build.log` for the build, the latest `dcc_NNN.log` for
+  the game.
+
+The logs can have your gamertag and your profile's XUID (`E000...`): replace them if you'd rather keep them to
+yourself. Never attach the game's files, your profile, a NAND dump or a keyvault.
 
 ## Project layout
 
