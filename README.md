@@ -124,7 +124,7 @@ ever ask you for them. Keep them to yourself.
 
 1. From [Releases](https://github.com/Otakinho-Radiscal/Nacho-recomp/releases), get
    `nacho-recomp-<version>-setup.exe` and install it, or get the zip and unpack it. Either way, use a folder of
-   yours on a drive with about 8 GB free, not *Program Files*: the game's files, the profiles, the saves and the
+   yours on a drive with about 2 GB free, not *Program Files*: the game's files, the profiles, the saves and the
    build all go into it.
 2. Open **nacho-recomp**. In **Game files**, **Look in a folder**: pick your console's drive, a USB stick or a
    folder with your copies (or drop it on the window). It lists what it found; type your profile's gamertag when
@@ -137,6 +137,11 @@ ever ask you for them. Keep them to yourself.
 The release brings the ReXGlue SDK already built and its own Python. Two packages come from PyPI the first time
 they are needed: cryptography, which decrypts the title update in seconds rather than minutes (about 4 MB), and
 PyAV, for the guide's sounds (about 40 MB).
+
+Everything the launcher's commands print also goes to `logs/` in the folder (`prepare.log`, `build.log`), so a
+step that failed can be read whole. When the compiler crashes in the middle of the build, which is most often a
+computer running out of memory with several of the game's big files compiling at once, the launcher tries again
+by itself with fewer files at a time.
 
 ### By hand
 
@@ -312,8 +317,8 @@ nacho-recomp/
                             the launcher, the source, the built SDK and Python as a zip and an installer
 ```
 
-`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/`, `out/`
-and `launcher/python/` are local only and ignored by git.
+`assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/`, `out/`,
+`launcher/python/` and `logs/` are local only and ignored by git.
 
 ## Tools
 

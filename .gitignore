@@ -37,6 +37,8 @@ compile_commands.json
 
 # Python embutido do launcher (o release traz; o workflow release.yml monta)
 /launcher/python/
+# registros dos comandos do launcher (prepare, build, awards)
+/logs/
 
 # Python
 __pycache__/

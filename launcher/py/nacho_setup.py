@@ -25,7 +25,8 @@ It reports one JSON object per line on stdout, and nothing else goes there:
   {"event": "error", "text": "..."}                       what went wrong
   {"event": "done", "ok": true}                           the last line
 
-The exit code is 0 when it worked.
+The exit code is 0 when it worked. prepare, build and awards also write all
+they say, as text, to logs/<command>.log in the port's folder.
 """
 import argparse, hashlib, importlib.util, json, locale, os, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.request, zipfile
 
@@ -52,10 +53,51 @@ LANG = 'en'
 # Talking to the launcher
 # ---------------------------------------------------------------------------
 
+LOG_FILE = None   # logs/<command>.log, for the commands that do work
+LOG_NAME = None   # its path as the player sees it, from the port's folder
+
+
+def write_log(text):
+    if LOG_FILE:
+        try:
+            LOG_FILE.write(text + '\n')
+        except (OSError, ValueError):
+            pass
+
+
 def emit(event, **fields):
     fields = {'event': event, **fields}
     sys.stdout.write(json.dumps(fields, ensure_ascii=False) + '\n')
     sys.stdout.flush()
+    if event == 'log':
+        write_log(fields['text'])
+    elif event == 'step':
+        write_log('== %s' % fields['title'])
+    elif event == 'error':
+        write_log('!! %s' % fields['text'])
+    elif event in ('result', 'done'):
+        write_log('%s: %s' % (event, json.dumps({k: v for k, v in fields.items() if k != 'event'},
+                                                 ensure_ascii=False)))
+
+
+def open_log(root, command):
+    """logs/<command>.log in the port's folder: all the command says, the
+    lines the window only shows as the progress bar too, so a build that
+    failed can be read whole afterwards. The run before is kept as
+    <command>.previous.log."""
+    global LOG_FILE, LOG_NAME
+    folder = os.path.join(root, 'logs')
+    path = os.path.join(folder, command + '.log')
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.isfile(path):
+            os.replace(path, os.path.join(folder, command + '.previous.log'))
+        LOG_FILE = open(path, 'w', encoding='utf-8', errors='replace', buffering=1)
+    except OSError:
+        return  # a folder it can't write to: the window still shows everything
+    LOG_NAME = os.path.join('logs', command + '.log')
+    write_log('nacho_setup.py %s, %s' % (' '.join(sys.argv[1:]), time.strftime('%Y-%m-%d %H:%M:%S')))
+    write_log('Python %s, %s' % (sys.version.split()[0], sys.executable))
 
 
 def step(id, title):
@@ -395,7 +437,9 @@ def run_streamed(command, cwd, env=None, on_line=None):
         if not line:
             continue
         last = (last + [line])[-20:]
-        if not (on_line and on_line(line)):
+        if on_line and on_line(line):
+            write_log(line)  # the window shows it as the bar; the file keeps it
+        else:
             log(line)
     code = process.wait()
     if code != 0:
@@ -792,9 +836,10 @@ class BuildProgress:
     and the build's stages as its steps."""
     LINE = re.compile(r'^\[(\d+)/(\d+)\]\s*(.*)$')
 
-    def __init__(self):
+    def __init__(self, note=''):
         self.stage = None
         self.shown = 0.0
+        self.note = note  # after each stage's title
 
     def __call__(self, line):
         m = self.LINE.match(line)
@@ -807,7 +852,7 @@ class BuildProgress:
             self.stage = stage
             step(stage, {'codegen': tr('Turning the game\'s code into C++', 'Transformando o código do jogo em C++'),
                          'compile': tr('Compiling', 'Compilando'),
-                         'link': tr('Linking', 'Juntando tudo')}[stage])
+                         'link': tr('Linking', 'Juntando tudo')}[stage] + self.note)
         now = time.monotonic()
         if now - self.shown > 0.25 or done == total:
             self.shown = now
@@ -815,6 +860,36 @@ class BuildProgress:
             name = what.split(' ')[-1].replace('\\', '/').rsplit('/', 1)[-1]
             progress(done / max(1, total), '[%d/%d] %s' % (done, total, name))
         return True
+
+
+class CrashWatch:
+    """Whether the compiler itself crashed, rather than finding an error in the
+    code: Clang's crash report ("PLEASE ATTACH THE FOLLOWING FILES...") or
+    running out of memory. Ninja compiles several of the game's big files at
+    once, and on a computer with less memory free one of them can run out."""
+    MARKS = ('PLEASE ATTACH THE FOLLOWING FILES', 'PLEASE submit a bug report',
+             'frontend command failed', 'LLVM ERROR', 'out of memory', 'std::bad_alloc')
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.crashed = False
+
+    def __call__(self, line):
+        if not self.crashed and any(mark in line for mark in self.MARKS):
+            self.crashed = True
+        return self.inner(line)
+
+
+def fewer_jobs(jobs):
+    """Half as many files at a time as |jobs| (None: Ninja's own number, the
+    processor's threads and 2)."""
+    return max(1, (jobs or (os.cpu_count() or 2) + 2) // 2)
+
+
+def at_a_time(jobs):
+    if jobs == 1:
+        return tr('one file at a time', 'um arquivo de cada vez')
+    return tr('%d files at a time', '%d arquivos de cada vez') % jobs
 
 
 def fix_future_times(paths):
@@ -879,8 +954,29 @@ def cmd_build(paths, args):
     run_streamed([cmake, '--preset', PRESET, '-DCMAKE_MAKE_PROGRAM=' + ninja, '-Drexglue_DIR=' + sdk],
                  cwd=paths.root, env=env)
     step('build', tr('Building', 'Compilando'))
-    run_streamed([cmake, '--build', '--preset', PRESET + '-release'], cwd=paths.root, env=env,
-                 on_line=BuildProgress())
+    # When the compiler crashes (memory, most of the time), again with fewer
+    # files at a time: Ninja carries on from where it stopped.
+    jobs = None
+    while True:
+        command = [cmake, '--build', '--preset', PRESET + '-release']
+        if jobs:
+            command += ['--parallel', str(jobs)]
+        watch = CrashWatch(BuildProgress(' (%s)' % at_a_time(jobs) if jobs else ''))
+        try:
+            run_streamed(command, cwd=paths.root, env=env, on_line=watch)
+            break
+        except SetupError:
+            if not watch.crashed:
+                raise  # an error in the code, or a missing file: the log has it
+            if jobs == 1:
+                raise SetupError(tr('The compiler crashed even with one file at a time. Close other programs '
+                                    'and try again.',
+                                    'O compilador travou mesmo compilando um arquivo de cada vez. Feche outros '
+                                    'programas e tente de novo.'))
+            jobs = fewer_jobs(jobs)
+            log(tr('The compiler crashed, most likely out of memory. Trying again with %s.',
+                   'O compilador travou, provavelmente por falta de memória. Tentando de novo com %s.')
+                % at_a_time(jobs))
     if not os.path.isfile(paths.exe):
         raise SetupError(tr('The build ended without %s.', 'A compilação terminou sem o %s.')
                          % os.path.basename(paths.exe))
@@ -915,6 +1011,9 @@ COMMANDS = {
     'build': (cmd_build, 'builds the port'),
     'awards': (cmd_awards, 'takes the avatar items the game awards out of the title update'),
 }
+# The commands that do work, each with its file in logs/ (status, toolchain
+# and inspect only look, and the launcher runs them often).
+LOGGED = ('prepare', 'build', 'awards')
 
 
 def main():
@@ -932,14 +1031,26 @@ def main():
     args = ap.parse_args()
     LANG = args.lang or system_language()
     paths = Paths(os.path.abspath(args.root))
+    if args.command in LOGGED:
+        open_log(paths.root, args.command)
+
+    def failed(text):
+        """What went wrong, and where the whole log is."""
+        if LOG_NAME:
+            text = text.rstrip()
+            if not text.endswith(('.', '!', '?')):
+                text += '.'
+            text += ' ' + tr('The whole log is in %s.', 'O registro completo está em %s.') % LOG_NAME
+        emit('error', text=text)
+
     try:
         COMMANDS[args.command][0](paths, args)
     except SetupError as e:
-        emit('error', text=str(e))
+        failed(str(e))
         emit('done', ok=False)
         return 1
     except Exception as e:  # a bug: the launcher shows it, with where it happened
-        emit('error', text='%s: %s' % (type(e).__name__, e))
+        failed('%s: %s' % (type(e).__name__, e))
         for line in traceback.format_exc().splitlines():
             log(line)
         emit('done', ok=False)

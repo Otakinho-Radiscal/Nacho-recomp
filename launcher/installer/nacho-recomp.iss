@@ -32,8 +32,9 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; The game, its build and the generated code take about 8 GB more.
-ExtraDiskSpaceRequired=8589934592
+; The game, its build and the generated code take well under 1 GB more;
+; 2 GB leaves room to spare.
+ExtraDiskSpaceRequired=2147483648
 LicenseFile={#Source}\LICENSE
 OutputBaseFilename=nacho-recomp-{#AppVersion}-setup
 UninstallDisplayIcon={app}\nacho-launcher.exe
@@ -51,8 +52,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Messages]
-english.SelectDirBrowseLabel=The game's files, the profiles, the saves and the build go into this folder too: pick one on a drive with about 8 GB free, outside Program Files.%n%nTo continue, click Next. To pick another folder, click Browse.
-brazilianportuguese.SelectDirBrowseLabel=Os arquivos do jogo, os perfis, os saves e a compilação também ficam nesta pasta: escolha uma num disco com uns 8 GB livres, fora de Arquivos de Programas.%n%nPara continuar, clique em Avançar. Para escolher outra pasta, clique em Procurar.
+english.SelectDirBrowseLabel=The game's files, the profiles, the saves and the build go into this folder too: pick one on a drive with about 2 GB free, outside Program Files.%n%nTo continue, click Next. To pick another folder, click Browse.
+brazilianportuguese.SelectDirBrowseLabel=Os arquivos do jogo, os perfis, os saves e a compilação também ficam nesta pasta: escolha uma num disco com uns 2 GB livres, fora de Arquivos de Programas.%n%nPara continuar, clique em Avançar. Para escolher outra pasta, clique em Procurar.
 english.UninstalledAll=%1 was removed. The game's files, the profiles and the saves are still in its folder: delete the folder to remove them too.
 brazilianportuguese.UninstalledAll=O %1 foi removido. Os arquivos do jogo, os perfis e os saves continuam na pasta dele: apague a pasta para tirá-los também.
 
@@ -71,7 +72,9 @@ Filename: "{app}\nacho-launcher.exe"; Description: "{cm:LaunchProgram,nacho-reco
 
 [UninstallDelete]
 ; What the launcher adds next to what was installed, and nothing of the
-; player's: Python's caches, and PyAV when it was added for the guide sounds.
+; player's: Python's caches, the packages it added to its Python (PyAV,
+; cryptography) and the logs of its commands.
 Type: filesandordirs; Name: "{app}\launcher\python"
 Type: filesandordirs; Name: "{app}\launcher\py\__pycache__"
 Type: filesandordirs; Name: "{app}\tools\__pycache__"
+Type: filesandordirs; Name: "{app}\logs"
