@@ -99,6 +99,31 @@ flowchart LR
 
 ## Getting started
 
+### System requirements
+
+| | Minimum (estimated) | Recommended (tested) |
+|---|---|---|
+| **System** | Windows 10 64-bit | Windows 11 64-bit |
+| **Processor** | Intel Core i5-4460 or AMD Ryzen 3 1200 | Intel Core i5-12400 or AMD Ryzen 5 5600 (tested on an i5-13450HX) |
+| **Memory** | 8 GB | 16 GB |
+| **Graphics** | NVIDIA GeForce GTX 750 Ti, AMD Radeon RX 460 or Intel HD Graphics 530 | NVIDIA GeForce RTX 3050 (tested) or AMD Radeon RX 5500 XT |
+| **Storage** | 2 GB for the game and its build, and about 10 GB for Visual Studio | The same, on an SSD |
+| **First build** | About 12 to 15 minutes | About 2½ minutes |
+
+What the parts need to support:
+
+- **Processor:** 64-bit x86 with SSE4.1, which every ReXGlue program is built for. Intel has it since the Core 2
+  of 2008 (Penryn) and AMD since the FX of 2011 (Bulldozer); the Phenom II doesn't. AVX isn't needed. The build
+  compiles a file per thread at once, so fewer threads make a longer first build.
+- **Graphics:** DirectX 12 with feature level 11_0, which the renderer asks for. NVIDIA has it since the GeForce
+  600 (Kepler), AMD since the Radeon HD 7000 (GCN) and Intel since the 4th-generation Core's HD Graphics (Haswell).
+- **Memory:** each compiler at work takes about 0.3 GB, and the build runs as many as the processor has threads,
+  plus two. When memory runs out, the launcher builds again with fewer at a time.
+
+Only the recommended PC has been tested. The minimum is an estimate from what the build and the renderer need:
+if you play on something close to it, tell us how it went in an
+[issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
+
 ### What you need
 
 - Windows 10/11 x64 with **Visual Studio 2026**: *Desktop development with C++* and *C++ Clang Compiler for
@@ -130,8 +155,9 @@ ever ask you for them. Keep them to yourself.
    folder with your copies (or drop it on the window). It lists what it found; type your profile's gamertag when
    it found a profile (the package doesn't have it), and press **Prepare**: it extracts the game, applies the title
    update, copies the DLC, takes out the avatar parts, sounds and pictures, and imports the profile.
-3. **Build now**. The first build turns the whole game into C++ and compiles it, so it takes a while; later ones
-   are quick.
+3. **Build now**. The first build turns the whole game into C++ and compiles it: about 2½ minutes on an
+   i5-13450HX with 16 GB of RAM, longer on slower PCs. The launcher shows how long is left. Later builds are
+   quick.
 4. **Play**.
 
 The release brings the ReXGlue SDK already built and its own Python. Two packages come from PyPI the first time
@@ -191,7 +217,8 @@ cmake --preset win-amd64
 cmake --build --preset win-amd64-release
 ```
 
-The build runs `rexglue codegen` and then compiles all of the generated C++, so the first one takes a while.
+The build runs `rexglue codegen` and then compiles all of the generated C++, so the first one takes a while
+(about 2½ minutes on an i5-13450HX with 16 GB of RAM).
 For faster iteration, configure with `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
 
 #### 5. Set up avatars and profiles (optional)
