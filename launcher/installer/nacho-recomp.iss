@@ -38,6 +38,10 @@ LicenseFile={#Source}\LICENSE
 OutputBaseFilename=nacho-recomp-{#AppVersion}-setup
 UninstallDisplayIcon={app}\nacho-launcher.exe
 UninstallDisplayName=nacho-recomp
+; The files' times as they are (UTC), not as local times: read as local time
+; in another time zone, they could be in the future, and Ninja would think
+; the source always changed.
+TimeStampsInUTC=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
