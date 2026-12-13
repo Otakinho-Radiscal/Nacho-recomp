@@ -135,8 +135,9 @@ pedir isso a você. Guarde isso só pra você.
    próximas são rápidas.
 4. **Jogar**.
 
-O release traz o ReXGlue SDK já compilado e um Python próprio. Os sons do guia precisam do PyAV, que o launcher
-instala na primeira vez que prepara os sons (uns 40 MB).
+O release traz o ReXGlue SDK já compilado e um Python próprio. Dois pacotes vêm do PyPI na primeira vez que são
+usados: o cryptography, que decripta o title update em segundos em vez de minutos (uns 4 MB), e o PyAV, para os
+sons do guia (uns 40 MB).
 
 ### Na mão
 
@@ -376,7 +377,7 @@ O nacho-recomp é distribuído sob a [GNU GPL v3](LICENSE). O código de terceir
 | `thirdparty/stb/` | stb_image | MIT ou domínio público (no próprio arquivo) |
 | ReXGlue SDK (fora do repositório; compilado, nos releases) | ReXGlue | BSD-3-Clause |
 | As bibliotecas do launcher (nos releases) | SDL3 / Dear ImGui | zlib / MIT |
-| O Python do launcher (nos releases) | Python, cryptography, pip | PSF / Apache-2.0 ou BSD / MIT |
+| O Python do launcher (nos releases) | Python | PSF |
 
 ### Aviso legal
 

@@ -56,6 +56,7 @@ jobs:
         with:
           platform: win-amd64
 
+      # Only to name the embedded Python's version: the newest 3.13.
       - name: Set up Python
         id: python
         uses: actions/setup-python@v6
@@ -87,10 +88,18 @@ jobs:
         shell: pwsh
         run: |
           $stage = 'nacho-recomp'
-          # The port's source, as the repository has it (no .github).
+          # The port's source, as the repository has it, without what only
+          # the repository needs: how to build the SDK (it comes built), the
+          # launcher's own source (it comes built), the docs and the reverse
+          # engineering notes. (Not with export-ignore: GitHub's "Source code"
+          # downloads come from git archive too, and must stay whole.)
           git -C port archive --format=zip -o ../source.zip HEAD
           Expand-Archive source.zip $stage
-          Remove-Item -Recurse -Force "$stage/.github" -ErrorAction SilentlyContinue
+          foreach ($path in '.github', '.gitattributes', '.gitignore', 'docs', 're', 'patches', 'dev-shell.ps1',
+                            'tools/build_sdk.ps1', 'launcher/src', 'launcher/installer',
+                            'launcher/CMakeLists.txt', 'launcher/CMakePresets.json') {
+            Remove-Item -Recurse -Force (Join-Path $stage $path) -ErrorAction SilentlyContinue
+          }
           # The SDK, built, where build_sdk.ps1 installs it.
           New-Item -ItemType Directory -Force "$stage/rexglue-sdk/out/install" | Out-Null
           Copy-Item -Recurse port/rexglue-sdk/out/install/win-amd64 "$stage/rexglue-sdk/out/install/"
@@ -103,16 +112,24 @@ jobs:
           Invoke-WebRequest "https://www.python.org/ftp/python/$python/python-$python-embed-amd64.zip" -OutFile python.zip
           Expand-Archive python.zip $py
           # Its ._pth file is all the paths it sees: turn site on and add
-          # site-packages, for cryptography now and PyAV later.
+          # site-packages, where the launcher puts cryptography and PyAV from
+          # PyPI the first time a step needs them (no pip: it unzips them).
           $pth = Get-ChildItem "$py/python*._pth" | Select-Object -First 1
           (Get-Content $pth) -replace '^#\s*import site', 'import site' | Set-Content $pth
           Add-Content $pth 'Lib\site-packages'
-          # cryptography makes the title update minutes faster; pip lets the
-          # launcher add PyAV when the guide sounds are prepared.
-          # (setup-python's is the same version, so its wheels fit.)
-          python -m pip install --disable-pip-version-check --target "$py/Lib/site-packages" cryptography pip
-          & "$py/python.exe" -c "import cryptography, pip; print('cryptography', cryptography.__version__, '/ pip', pip.__version__)"
-          if ($LASTEXITCODE) { throw 'the embedded Python does not see its packages' }
+          New-Item -ItemType Directory -Force "$py/Lib/site-packages" | Out-Null
+          # What nothing here uses: SQLite and the files' signature catalog.
+          Remove-Item -Force "$py/sqlite3.dll", "$py/_sqlite3.pyd", "$py/python.cat" -ErrorAction SilentlyContinue
+          # What it needs to fetch them: HTTPS, JSON, zip.
+          & "$py/python.exe" -c "import ssl, json, zipfile, hashlib, urllib.request, sysconfig; print('python', sysconfig.get_paths()['purelib'])"
+          if ($LASTEXITCODE) { throw 'the embedded Python is missing a module the launcher uses' }
+
+          # A zip keeps times as local time with no time zone, and an unpacker
+          # west of here would date the files in the future, where Ninja
+          # takes them as always newer than the build: two days back is in
+          # the past anywhere.
+          $past = (Get-Date).ToUniversalTime().AddDays(-2)
+          Get-ChildItem -Recurse -Force $stage | ForEach-Object { $_.LastWriteTimeUtc = $past }
 
           '{0}: {1:N0} files, {2:N1} MB' -f $stage, (Get-ChildItem -Recurse -File $stage).Count,
             ((Get-ChildItem -Recurse -File $stage | Measure-Object Length -Sum).Sum / 1MB)
@@ -146,6 +163,17 @@ jobs:
             ${{ env.SETUP }}
           retention-days: 30
 
+      # The release's notes: docs/releases/<tag>.md when it is there, else the
+      # few lines below.
+      - name: Find the release notes
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $notes = "port/docs/releases/$env:GITHUB_REF_NAME.md"
+          $notes = if (Test-Path $notes) { $notes } else { '' }
+          "NOTES=$notes" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($notes) { "Notes: $notes" } else { 'No notes for this tag: the default text goes.' }
+
       - name: Publish the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
@@ -153,6 +181,7 @@ jobs:
           files: |
             ${{ env.ZIP }}
             ${{ env.SETUP }}
+          body_path: ${{ env.NOTES }}
           body: |
             nacho-recomp ${{ env.VERSION }} for Windows x64: the launcher, the port's source, the ReXGlue SDK ${{ env.SDK_REF }} already built and an embedded Python.
 

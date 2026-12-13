@@ -27,7 +27,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 
 The exit code is 0 when it worked.
 """
-import argparse, importlib.util, json, locale, os, re, shutil, subprocess, sys, tempfile, time, traceback
+import argparse, hashlib, importlib.util, json, locale, os, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -462,6 +462,7 @@ def prepare_title_update(paths, item, out):
         return out.skipped(what, tr('already applied', 'já aplicado'))
     if not os.path.isfile(paths.xex):
         return out.skipped(what, tr('the game is needed first', 'precisa do jogo antes'))
+    add_cryptography(paths)
     run_tool(paths, 'apply_title_update.py', item['path'], '--xex', paths.xex,
              '--update-dir', paths.update)
     out.did(what, tr('applied to default.xex', 'aplicado no default.xex'))
@@ -505,27 +506,101 @@ def can_decode_xma():
 
 def embedded_python(paths):
     """Whether this is the launcher's own Python (launcher/python/, from the
-    release), with pip: the one the launcher may add packages to."""
+    release): the one the launcher may add packages to."""
     own = os.path.normcase(os.path.abspath(os.path.join(paths.root, 'launcher', 'python')))
-    here = os.path.normcase(os.path.abspath(sys.prefix))
-    return here == own and importlib.util.find_spec('pip') is not None
+    return os.path.normcase(os.path.abspath(sys.prefix)) == own
+
+
+def wheel_fits(name):
+    """Whether a wheel's file name (name-version-python-abi-platform.whl)
+    fits this Python: built for its version, for the stable ABI of an
+    earlier 3.x, or pure; and for this platform."""
+    parts = name[:-4].split('-')
+    if len(parts) < 5:
+        return 0
+    py, abi, platform = parts[-3], parts[-2], parts[-1]
+    this = 'cp%d%d' % sys.version_info[:2]
+    here = sysconfig.get_platform().replace('-', '_').replace('.', '_')  # win_amd64, linux_x86_64
+    if platform == 'any':
+        fits_platform = True
+    elif here.startswith('linux'):
+        arch = here.split('_', 1)[1]
+        fits_platform = any(p.startswith('manylinux') and p.endswith(arch) for p in platform.split('.'))
+    else:
+        fits_platform = here in platform.split('.')
+    if not fits_platform:
+        return 0
+    if this in py.split('.') and abi in (this, 'abi3', 'none'):
+        return 3  # made for this version
+    if abi == 'abi3' and any(t.startswith('cp3') and int(t[3:] or 0) <= sys.version_info[1]
+                             for t in py.split('.')):
+        return 2  # the stable ABI
+    if abi == 'none' and any(t in ('py3', 'py2.py3') for t in py.split('.')):
+        return 1  # pure Python
+    return 0
+
+
+def add_wheels(names):
+    """Packages from PyPI into this Python's site-packages, without pip: the
+    newest wheel of each that fits, its SHA-256 checked against PyPI's, unzipped
+    (what installing a wheel is). Raises SetupError when one can't be had."""
+    target = sysconfig.get_paths()['purelib']
+    os.makedirs(target, exist_ok=True)
+    for name in names:
+        try:
+            with urllib.request.urlopen('https://pypi.org/pypi/%s/json' % name, timeout=30) as r:
+                info = json.load(r)
+        except OSError as e:
+            raise SetupError(tr('PyPI did not answer (%s): is there internet?',
+                                'O PyPI não respondeu (%s): tem internet?') % e)
+        wheels = [f for f in info['urls'] if f['packagetype'] == 'bdist_wheel' and wheel_fits(f['filename'])]
+        if not wheels:
+            raise SetupError(tr('%s has no package for this Python.', '%s não tem pacote para este Python.') % name)
+        wheel = max(wheels, key=lambda f: wheel_fits(f['filename']))
+        log('%s %s (%d KB)' % (name, info['info']['version'], wheel['size'] // 1024))
+        with urllib.request.urlopen(wheel['url'], timeout=120) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != wheel['digests']['sha256']:
+            raise SetupError(tr('%s came corrupted: its SHA-256 is not PyPI\'s.',
+                                '%s veio corrompido: o SHA-256 não bate com o do PyPI.') % wheel['filename'])
+        with tempfile.TemporaryFile() as f:
+            f.write(data)
+            zipfile.ZipFile(f).extractall(target)
+    importlib.invalidate_caches()
+    if target not in sys.path:
+        sys.path.append(target)
+
+
+def add_packages(paths, id, title, names, module):
+    """Packages the release leaves out, as only one step needs them, into the
+    launcher's own Python the first time that step runs. False when they
+    could not be added (no internet, say): the step does without them."""
+    if importlib.util.find_spec(module):
+        return True
+    if not embedded_python(paths):
+        return False
+    step(id, title)
+    try:
+        add_wheels(names)
+    except (SetupError, OSError, zipfile.BadZipFile) as e:
+        log(str(e))
+        return False
+    return importlib.util.find_spec(module) is not None
 
 
 def add_pyav(paths):
-    """PyAV in the launcher's own Python, for the guide sounds: the release
-    leaves it out, as it is big (about 40 MB) and only that step needs it.
-    False when it could not be added."""
-    if not embedded_python(paths):
-        return False
-    step('pyav', tr('Adding PyAV, for the sounds (once, about 40 MB)',
-                    'Instalando o PyAV, para os sons (uma vez, uns 40 MB)'))
-    try:
-        run_streamed([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
-                      '--no-warn-script-location', '--only-binary=:all:', 'av'], cwd=paths.root)
-    except SetupError as e:
-        log(str(e))
-        return False
-    return can_decode_xma()
+    """PyAV, for the guide sounds (XMA to WAV): about 40 MB."""
+    return add_packages(paths, 'pyav', tr('Adding PyAV, for the sounds (once, about 40 MB)',
+                                          'Instalando o PyAV, para os sons (uma vez, uns 40 MB)'),
+                        ['av'], 'av') and can_decode_xma()
+
+
+def add_cryptography(paths):
+    """cryptography, which makes the title update and the system update's
+    sounds decrypt in seconds rather than minutes: about 4 MB."""
+    return add_packages(paths, 'cryptography', tr('Adding cryptography, to decrypt faster (once, about 4 MB)',
+                                                  'Instalando o cryptography, para decriptar mais rápido (uma vez, uns 4 MB)'),
+                        ['pycparser', 'cffi', 'cryptography'], 'cryptography')
 
 
 def prepare_system_update(paths, item, out):
@@ -542,6 +617,7 @@ def prepare_system_update(paths, item, out):
         out.skipped(what, tr('they are XMA: they need PyAV (pip install av) or ffmpeg',
                              'são XMA: precisam do PyAV (pip install av) ou do ffmpeg'))
     else:
+        add_cryptography(paths)
         run_tool(paths, 'prepare_sounds.py', '--package', item['path'], '--out', paths.sounds)
         out.did(what, tr('in sounds/', 'em sounds/'))
 
