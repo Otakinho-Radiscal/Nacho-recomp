@@ -724,6 +724,28 @@ class BuildProgress:
         return True
 
 
+def fix_future_times(paths):
+    """Files dated in the future, from an unpacker that read a zip's times as
+    local time in another time zone: Ninja would see them as always newer than
+    the build and configure again and again. They get the time it is now."""
+    now = time.time()
+    fixed = 0
+    skip = {os.path.normcase(os.path.join(paths.root, name)) for name in ('out', 'dumps', 'generated')}
+    for folder, dirs, files in os.walk(paths.root):
+        dirs[:] = [d for d in dirs if os.path.normcase(os.path.join(folder, d)) not in skip]
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                if os.path.getmtime(path) > now + 60:
+                    os.utime(path, (now, now))
+                    fixed += 1
+            except OSError:
+                pass
+    if fixed:
+        log(tr('%d files were dated in the future: they now have today\'s date.',
+               '%d arquivos estavam com data no futuro: agora têm a data de hoje.') % fixed)
+
+
 def cmd_build(paths, args):
     """The README's step 4: configure with CMake and build the Release
     configuration with Ninja, in Visual Studio's environment."""
@@ -737,18 +759,32 @@ def cmd_build(paths, args):
     tools = toolchain()
     if not tools['ok']:
         raise SetupError(tr('Missing: %s', 'Falta: %s') % '; '.join(tools['missing']))
+    fix_future_times(paths)
     step('environment', tr('Entering Visual Studio\'s environment', 'Entrando no ambiente do Visual Studio')
          if WINDOWS else tr('Getting the environment ready', 'Preparando o ambiente'))
     env = build_environment()
     if not os.path.isdir(paths.metadata):
         step('achievements', tr('Reading the achievements', 'Lendo as conquistas'))
         make_achievements(paths)
-    # Windows looks for a program on this process's PATH, not the one given
-    # to it: the build environment's cmake, by its full path.
-    path = next((v for k, v in env.items() if k.upper() == 'PATH'), None)
-    cmake = shutil.which('cmake', path=path) or 'cmake'
+    # CMake and Ninja by the full path of their own .exe: Visual Studio's when
+    # it has them (toolchain() looked), else the PATH's, followed through
+    # links. WinGet's Links folder holds links, not programs, and CMake can
+    # fail to start one ("unknown error") from a process without a console.
+    path_key = next((k for k in env if k.upper() == 'PATH'), 'PATH')
+    def real(tool):
+        exe = tools[tool]['path'] or shutil.which(tool, path=env.get(path_key))
+        return os.path.realpath(exe) if exe else tool
+    cmake, ninja = real('cmake'), real('ninja')
+    log('CMake: %s' % cmake)
+    log('Ninja: %s' % ninja)
+    if os.path.isabs(ninja):
+        env[path_key] = os.path.dirname(ninja) + os.pathsep + env.get(path_key, '')
     step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
-    run_streamed([cmake, '--preset', PRESET], cwd=paths.root, env=env)
+    # The SDK in this folder, by name: find_package would also look on the
+    # PATH, and take another copy's SDK when one is there.
+    sdk = os.path.dirname(paths.sdk_config())
+    run_streamed([cmake, '--preset', PRESET, '-DCMAKE_MAKE_PROGRAM=' + ninja, '-Drexglue_DIR=' + sdk],
+                 cwd=paths.root, env=env)
     step('build', tr('Building', 'Compilando'))
     run_streamed([cmake, '--build', '--preset', PRESET + '-release'], cwd=paths.root, env=env,
                  on_line=BuildProgress())
