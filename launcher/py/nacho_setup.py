@@ -359,12 +359,29 @@ def cmd_inspect(paths, args):
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def console_python():
+    """The Python the tools run with. The launcher starts this script with
+    pythonw, which has no console: a tool run with pythonw too that starts a
+    console program (prepare_sounds.py's ffmpeg) gets a new console window for
+    each one, popping up on the screen. python.exe, started with NO_WINDOW,
+    gets a console nobody sees, and everything it starts shares that one."""
+    exe = sys.executable
+    if os.path.basename(exe).lower() == 'pythonw.exe':
+        console = os.path.join(os.path.dirname(exe), 'python.exe')
+        if os.path.isfile(console):
+            return console
+    return exe
+
+
+PYTHON = console_python()
+
+
 def run_streamed(command, cwd, env=None, on_line=None):
     """Runs |command|, every line it prints going to the log, or to |on_line|
     when it takes it (returns True). Raises SetupError when it fails; its last
     lines are in the log above."""
     name = os.path.basename(command[0])
-    if command[0] == sys.executable and len(command) > 4:
+    if command[0] in (sys.executable, PYTHON) and len(command) > 4:
         name = os.path.basename(command[4])  # the tool, not python
     try:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -390,7 +407,7 @@ def run_streamed(command, cwd, env=None, on_line=None):
 
 def run_tool(paths, script, *args):
     """One of the tools in tools/, as the README runs it, from the port's folder."""
-    run_streamed([sys.executable, '-X', 'utf8', '-u', os.path.join(paths.tools, script), *args],
+    run_streamed([PYTHON, '-X', 'utf8', '-u', os.path.join(paths.tools, script), *args],
                  cwd=paths.root)
 
 

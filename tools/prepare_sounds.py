@@ -98,8 +98,16 @@ def xma_to_wav(xma, out_path):
     with tempfile.TemporaryDirectory() as td:
         src = os.path.join(td, 'in.xma')
         open(src, 'wb').write(xma)
-        subprocess.run([ffmpeg, '-v', 'error', '-y', '-i', src, '-acodec', 'pcm_s16le', out_path],
-                       check=True)
+        # No console window of its own (run from the launcher, there would be
+        # one popping up for each sound); what it says goes out through ours.
+        done = subprocess.run([ffmpeg, '-v', 'error', '-y', '-i', src, '-acodec', 'pcm_s16le', out_path],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors='replace',
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.stderr.strip():
+            print(done.stderr.strip())
+        if done.returncode != 0:
+            sys.exit(f'ffmpeg could not decode {os.path.basename(out_path)} ({done.returncode})')
 
 
 def main():
