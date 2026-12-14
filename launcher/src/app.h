@@ -52,7 +52,8 @@ class App {
 
  private:
   enum ChannelId { kPlay, kFiles, kBuild, kSystem, kChannelCount };
-  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare, kReport };
+  enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare, kReport,
+                kInstallCompiler };
   enum class Look { kAction, kGame, kStatus };
   enum class State { kNone, kReady, kMissing, kOptional };
   // The tiles that show the player's own pictures, when there are some, in

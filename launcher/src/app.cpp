@@ -193,6 +193,9 @@ const char* App::T(const char* en) const {
       {"It didn't work.", "Não deu certo."},
       {"Took %s", "Levou %s"},
       {"Report a problem", "Avisar de um problema"},
+      {"Missing: A opens Microsoft's installer with C++ and Clang already selected.",
+       "Falta: o A abre o instalador da Microsoft com o C++ e o Clang já marcados."},
+      {"Getting the compiler", "Buscando o compilador"},
       {"Saves a file with your PC's details and the latest logs, and opens a new issue on GitHub to attach it to.",
        "Salva um arquivo com os dados do seu PC e os últimos registros, e abre uma issue nova no GitHub para "
        "anexar."},
@@ -356,10 +359,14 @@ void App::Build() {
                          can_build ? T("Turns the game into a PC program. The first time takes a few minutes.")
                                    : T("Needs the game's files and the compiler first."),
                          Do::kBuild, Pictogram::kHammer, Look::kAction, State::kNone, !can_build});
+  // What's missing of them, A gets from Microsoft's installer.
+  const bool get_tools = tools_known && !tools;
+  const Do get = get_tools ? Do::kInstallCompiler : Do::kNothing;
+  const char* getting = T("Missing: A opens Microsoft's installer with C++ and Clang already selected.");
   const std::string& clang = toolchain_["clang"]["version"].text();
   build.tiles.push_back({T("Compiler"),
                          !tools_known ? "" : clang.empty() ? T("Missing") : "Clang " + clang,
-                         T("Visual Studio with C++ and Clang 20 or newer."), Do::kNothing,
+                         get_tools ? getting : T("Visual Studio with C++ and Clang 20 or newer."), get,
                          Pictogram::kGear, Look::kStatus,
                          !tools_known ? State::kNone : tools ? State::kReady : State::kMissing});
   const std::string& cmake = toolchain_["cmake"]["version"].text();
@@ -367,7 +374,7 @@ void App::Build() {
   build.tiles.push_back({"CMake, Ninja",
                          !tools_known ? "" : cmake.empty() || ninja.empty() ? T("Missing")
                                                                             : cmake + ", " + ninja,
-                         T("CMake and Ninja, which come with Visual Studio."), Do::kNothing,
+                         get_tools ? getting : T("CMake and Ninja, which come with Visual Studio."), get,
                          Pictogram::kGear, Look::kStatus,
                          !tools_known ? State::kNone
                                       : cmake.empty() || ninja.empty() ? State::kMissing : State::kReady});
@@ -689,6 +696,12 @@ void App::LookIn(const std::string& path) {
 // --- Input -------------------------------------------------------------------------
 
 void App::OnEvent(const SDL_Event& event) {
+  // Back from another window (Microsoft's installer, say) with the compiler
+  // missing: look again.
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !toolchain_.is_null() && !toolchain_["ok"].boolean() &&
+      !(task_ && task_->running())) {
+    Refresh();
+  }
   if (avatars_ && avatars_->closed_at < 0.0 && event.type != SDL_EVENT_GAMEPAD_ADDED) {
     AvatarEvent(event);
     return;
@@ -872,6 +885,7 @@ void App::Activate() {
     case Do::kSearch: PickFolder(); break;
     case Do::kAvatars: OpenAvatars(); break;
     case Do::kReport: ReportProblem(); break;
+    case Do::kInstallCompiler: StartTask(T("Getting the compiler"), {"compiler"}); break;
     case Do::kShowLog: {
       dialog_ = std::make_unique<Dialog>();
       dialog_->title = T("Everything the commands said");
@@ -1995,7 +2009,8 @@ void App::DrawLegend(ImDrawList* dl) {
 // "4:05 · about 6 min left" while a command works (the guess counting down
 // between nacho_setup.py's), "Took 12:30" when it's done.
 std::string App::DialogClock(const Dialog& d) const {
-  if (d.command.empty() || d.command == "inspect" || d.command == "play" || d.command == "report") {
+  if (d.command.empty() || d.command == "inspect" || d.command == "play" || d.command == "report" ||
+      d.command == "compiler") {
     return {};  // quick, or not a command (the log, the game that closed)
   }
   const std::string spent = Clock((d.done ? d.ended_at : Now()) - d.started_at);

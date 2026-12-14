@@ -131,7 +131,9 @@ precisam: se você jogar em algo parecido, conte como foi numa
 
 - Windows 10/11 x64 com o **Visual Studio 2026**: *Desenvolvimento para desktop com C++* e *Compilador C++ Clang
   para Windows* (Clang 20 ou mais novo). O código do jogo vira C++ e é compilado no seu PC: um jogo compilado não
-  pode ser distribuído, então cada um compila o seu.
+  pode ser distribuído, então cada um compila o seu. Sem ele, o **Compilar → Compilador** do launcher abre o
+  instalador da Microsoft com isso já marcado (o Build Tools, sem a IDE): você aceita a licença da Microsoft lá e
+  clica em Instalar. Nada da Microsoft vem junto com o nacho-recomp.
 - Os seus próprios arquivos, do seu Xbox 360:
 
 | O quê | Onde fica no console | Pra que serve |
@@ -351,7 +353,7 @@ Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem
 
 | Mensagem | O que fazer |
 |---|---|
-| Não achei o Visual Studio com o componente Clang. | Instale o Visual Studio 2026 com *Desenvolvimento para desktop com C++*, e o *Compilador C++ Clang para Windows* em *Componentes individuais*. |
+| Não achei o Visual Studio com o componente Clang. | Em **Compilar**, escolha **Compilador**: o instalador da Microsoft abre com o C++ e o Clang marcados. Ou instale o Visual Studio 2026 com *Desenvolvimento para desktop com C++*, e o *Compilador C++ Clang para Windows* em *Componentes individuais*. |
 | Falta: ... | O canal **Compilar** mostra o que falta: o compilador, ou o CMake e o Ninja, que vêm com o Visual Studio. |
 | Nada que o port usa está em ... | Essa pasta não tem nenhum dos arquivos acima: escolha a pasta `Content` do HD do console, ou a pasta com as suas cópias. |
 | O jogo ainda não está em assets/: procure ele em Arquivos do jogo antes. | **Arquivos do jogo → Procurar numa pasta** e depois **Preparar**, antes de compilar. |

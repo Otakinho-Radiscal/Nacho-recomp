@@ -129,7 +129,9 @@ if you play on something close to it, tell us how it went in an
 
 - Windows 10/11 x64 with **Visual Studio 2026**: *Desktop development with C++* and *C++ Clang Compiler for
   Windows* (Clang 20 or newer). The game's code is turned into C++ and compiled on your PC: a compiled game can't
-  be shared, so each player builds their own.
+  be shared, so each player builds their own. Without it, the launcher's **Build → Compiler** opens Microsoft's
+  installer with these already selected (the Build Tools, without the IDE): you accept Microsoft's license there
+  and click Install. Nothing of Microsoft's comes with nacho-recomp.
 - Your own files, from your own Xbox 360:
 
 | What | Where it is on the console | What it gives |
@@ -348,7 +350,7 @@ When something fails, the launcher's message ends saying which log has all of it
 
 | Message | What to do |
 |---|---|
-| Visual Studio with the Clang component was not found. | Install Visual Studio 2026 with *Desktop development with C++*, and *C++ Clang Compiler for Windows* in *Individual components*. |
+| Visual Studio with the Clang component was not found. | In **Build**, select **Compiler**: Microsoft's installer opens with C++ and Clang selected. Or install Visual Studio 2026 with *Desktop development with C++*, and *C++ Clang Compiler for Windows* in *Individual components*. |
 | Missing: ... | The **Build** channel shows what is missing: the compiler, or CMake and Ninja, which come with Visual Studio. |
 | Nothing the port uses is in ... | That folder has none of the files above: pick the console drive's `Content` folder, or the folder with your copies. |
 | The game is not in assets/ yet: look for it in Game files first. | **Game files → Look in a folder**, then **Prepare**, before building. |

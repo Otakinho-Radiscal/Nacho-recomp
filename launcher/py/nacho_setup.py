@@ -12,6 +12,7 @@ can also be run and tested without the window:
   python launcher/py/nacho_setup.py build
   python launcher/py/nacho_setup.py awards
   python launcher/py/nacho_setup.py report [--failed COMMAND --error TEXT] [--version VERSION]
+  python launcher/py/nacho_setup.py compiler
 
 Options, before the command:
   --root <dir>   the port's folder (default: two folders above this script)
@@ -26,8 +27,8 @@ It reports one JSON object per line on stdout, and nothing else goes there:
   {"event": "error", "text": "..."}                       what went wrong
   {"event": "done", "ok": true}                           the last line
 
-The exit code is 0 when it worked. prepare, build and awards also write all
-they say, as text, to logs/<command>.log in the port's folder.
+The exit code is 0 when it worked. prepare, build, awards and compiler also
+write all they say, as text, to logs/<command>.log in the port's folder.
 """
 import argparse, hashlib, importlib.util, json, locale, os, platform, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
 
@@ -307,6 +308,104 @@ def toolchain():
 
 def cmd_toolchain(paths, args):
     emit('result', **toolchain())
+
+
+# ---------------------------------------------------------------------------
+# Getting the compiler: Microsoft's own installer, with the parts selected
+# ---------------------------------------------------------------------------
+
+# Microsoft's small installer of Visual Studio 2026's Build Tools (the
+# compilers without the IDE). It downloads the rest from Microsoft.
+BUILD_TOOLS = 'https://aka.ms/vs/18/stable/vs_buildtools.exe'
+CLANG = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
+
+
+def visual_studio_instances():
+    """The Visual Studios installed (any edition, Build Tools too), newest first,
+    as vswhere describes them."""
+    vswhere = os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'),
+                           'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
+    if not os.path.isfile(vswhere):
+        return []
+    try:
+        done = subprocess.run([vswhere, '-all', '-prerelease', '-products', '*', '-format', 'json', '-utf8'],
+                              capture_output=True, timeout=60, creationflags=NO_WINDOW)
+        found = json.loads(done.stdout.decode('utf-8', 'replace') or '[]')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    version = lambda i: tuple(int(n) for n in re.findall(r'\d+', i.get('installationVersion', '0'))[:3])
+    return sorted(found, key=version, reverse=True)
+
+
+def signed_by_microsoft(path):
+    """Whether Windows finds a valid signature of Microsoft's on |path|."""
+    powershell = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32',
+                              'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    out = run_quiet([powershell, '-NoProfile', '-NonInteractive', '-Command',
+                     "$s = Get-AuthenticodeSignature -LiteralPath '%s'; "
+                     "'{0}|{1}' -f $s.Status, $s.SignerCertificate.Subject" % path.replace("'", "''")])
+    status, _, subject = (out or '').strip().partition('|')
+    return status == 'Valid' and 'O=Microsoft Corporation' in subject
+
+
+def cmd_compiler(paths, args):
+    """Opens Microsoft's installer with what the build needs selected: the C++
+    build tools, CMake and Clang. A Visual Studio 2026 already installed gets
+    them added to it; else Visual Studio 2026's Build Tools come. The player
+    accepts Microsoft's license in Microsoft's installer and clicks Install:
+    nothing of Microsoft's comes with the port, and nothing is installed here."""
+    if not WINDOWS:
+        raise SetupError(tr('Microsoft\'s installer is for Windows.', 'O instalador da Microsoft é para Windows.'))
+    step('find', tr('Looking for Visual Studio', 'Procurando o Visual Studio'))
+    if toolchain()['ok']:
+        emit('result', opened=False, lines=[tr('The compiler is already here.', 'O compilador já está aqui.')])
+        return
+    # A Visual Studio 2026 (version 18) takes the parts it lacks; an older one
+    # can't have Clang 20, so the Build Tools 2026 go beside it.
+    instance = next((i for i in visual_studio_instances()
+                     if i.get('installationVersion', '').split('.')[0].isdigit()
+                     and int(i['installationVersion'].split('.')[0]) >= 18), None)
+    build_tools = not instance or instance.get('productId') == 'Microsoft.VisualStudio.Product.BuildTools'
+    workload = ('Microsoft.VisualStudio.Workload.VCTools' if build_tools
+                else 'Microsoft.VisualStudio.Workload.NativeDesktop')
+    parts = ['--add', workload + ';includeRecommended', '--add', CLANG]
+    installer = os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'),
+                             'Microsoft Visual Studio', 'Installer', 'setup.exe')
+    if instance and os.path.isfile(installer):
+        program, arguments = installer, ['modify', '--installPath', instance['installationPath']] + parts
+        log(tr('Adding to %s', 'Acrescentando ao %s') % instance.get('displayName', instance['installationPath']))
+        click = tr('Modify', 'Modificar')
+    else:
+        step('download', tr('Downloading Microsoft\'s installer', 'Baixando o instalador da Microsoft'))
+        folder = os.path.join(tempfile.gettempdir(), 'nacho-recomp')
+        os.makedirs(folder, exist_ok=True)
+        program = os.path.join(folder, 'vs_buildtools.exe')
+        try:
+            with urllib.request.urlopen(BUILD_TOOLS, timeout=120) as r, open(program, 'wb') as f:
+                shutil.copyfileobj(r, f)
+        except OSError as e:
+            raise SetupError(tr('Microsoft\'s site did not answer (%s): is there internet?',
+                                'O site da Microsoft não respondeu (%s): tem internet?') % e)
+        if not signed_by_microsoft(program):
+            raise SetupError(tr('The installer that came is not signed by Microsoft: it was not opened.',
+                                'O instalador que veio não é assinado pela Microsoft: ele não foi aberto.'))
+        arguments = parts
+        click = tr('Install', 'Instalar')
+    step('open', tr('Opening Microsoft\'s installer', 'Abrindo o instalador da Microsoft'))
+    log('%s %s' % (os.path.basename(program), subprocess.list2cmdline(arguments)))
+    # Through the shell, as a double click would: Windows asks the player to
+    # let it make changes (it installs for the whole computer).
+    try:
+        os.startfile(program, 'open', subprocess.list2cmdline(arguments))
+    except OSError as e:
+        raise SetupError(tr('Microsoft\'s installer did not open: %s', 'O instalador da Microsoft não abriu: %s') % e)
+    emit('result', opened=True, lines=[
+        tr('Microsoft\'s installer is open, with C++ and Clang selected.',
+           'O instalador da Microsoft está aberto, com o C++ e o Clang marcados.'),
+        tr('Click %s there: Microsoft\'s license is the one you accept. It takes a few GB.',
+           'Clique em %s lá: a licença que você aceita é a da Microsoft. São alguns GB.') % click,
+        tr('When it is done, come back here: the launcher checks again by itself.',
+           'Quando terminar, volte aqui: o launcher confere de novo sozinho.')])
 
 
 # ---------------------------------------------------------------------------
@@ -1224,7 +1323,7 @@ def cmd_report(paths, args):
 
     # The issue: a title from what failed, and a body to fill in.
     what = {'prepare': 'Prepare', 'build': 'Build', 'awards': 'Avatar awards', 'inspect': 'Looking for packages',
-            'play': 'The game'}.get(failed, failed.capitalize())
+            'play': 'The game', 'compiler': 'Installing the compiler'}.get(failed, failed.capitalize())
     first = error.splitlines()[0] if error else ''
     title = '[%s] %s' % (version, ('%s: %s' % (what, first) if what else first) or tr('Problem', 'Problema'))
     body = '\n'.join([
@@ -1259,10 +1358,11 @@ COMMANDS = {
     'build': (cmd_build, 'builds the port'),
     'awards': (cmd_awards, 'takes the avatar items the game awards out of the title update'),
     'report': (cmd_report, 'saves logs/nacho-recomp-report.txt, to attach to an issue on GitHub'),
+    'compiler': (cmd_compiler, 'opens Microsoft\'s installer with the C++ build tools and Clang selected'),
 }
 # The commands that do work, each with its file in logs/ (status, toolchain
 # and inspect only look, and the launcher runs them often).
-LOGGED = ('prepare', 'build', 'awards')
+LOGGED = ('prepare', 'build', 'awards', 'compiler')
 
 
 def main():
