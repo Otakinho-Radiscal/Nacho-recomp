@@ -107,9 +107,9 @@ flowchart LR
 | **System** | Windows 10 64-bit | Windows 11 64-bit |
 | **Processor** | Intel Core i5-4460 or AMD Ryzen 3 1200 | Intel Core i5-12400 or AMD Ryzen 5 5600 (tested on an i5-13450HX) |
 | **Memory** | 8 GB | 16 GB |
-| **Graphics** | NVIDIA GeForce GTX 750 Ti, AMD Radeon RX 460 or Intel HD Graphics 530 | NVIDIA GeForce RTX 3050 (tested) or AMD Radeon RX 5500 XT |
+| **Graphics** | NVIDIA GeForce GTX 750 Ti or AMD Radeon RX 460 | NVIDIA GeForce RTX 3050 (tested) or AMD Radeon RX 5500 XT |
 | **Storage** | 2 GB for the game and its build, and about 10 GB for Visual Studio | The same, on an SSD |
-| **First build** | About 12 to 15 minutes | About 2½ minutes |
+| **First build** | About 10 minutes | About 2½ minutes |
 
 What the parts need to support:
 
@@ -117,12 +117,20 @@ What the parts need to support:
   of 2008 (Penryn) and AMD since the FX of 2011 (Bulldozer); the Phenom II doesn't. AVX isn't needed. The build
   compiles a file per thread at once, so fewer threads make a longer first build.
 - **Graphics:** DirectX 12 with feature level 11_0, which the renderer asks for. NVIDIA has it since the GeForce
-  600 (Kepler), AMD since the Radeon HD 7000 (GCN) and Intel since the 4th-generation Core's HD Graphics (Haswell).
+  600 (Kepler), AMD since the Radeon HD 7000 (GCN) and Intel since the 4th-generation Core's HD Graphics (Haswell),
+  but integrated graphics of those years are too slow to play (below).
 - **Memory:** each compiler at work takes about 0.3 GB, and the build runs as many as the processor has threads,
   plus two. When memory runs out, the launcher builds again with fewer at a time.
 
-Only the recommended PC has been tested. The minimum is an estimate from what the build and the renderer need:
-if you play on something close to it, tell us how it went in an
+Tested so far:
+
+| PC | First build | Game |
+|---|---|---|
+| Intel Core i5-13450HX, 16 GB, NVIDIA GeForce RTX 3050 6 GB | 2 min 20 s | 60 fps |
+| Intel Core i5-6300HQ (4 threads), Intel HD Graphics 530 | 9 min | 9 to 11 fps: too slow to play |
+
+The minimum is an estimate from what the build and the renderer need, and from these two. On integrated graphics,
+try **Render path → Fast** in the guide's Video blade. If you play on something else, tell us how it went in an
 [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
 
 ### What you need
@@ -281,7 +289,14 @@ python tools\prepare_sounds.py --package "<update>\$SystemUpdate\su20076000_0000
 The sounds are XMA, so the script needs PyAV (`pip install av`) or `ffmpeg` on the PATH. Without them the guide is
 silent. On Windows, the Xbox Game Bar takes the Guide button by default: turn off *Open Xbox Game Bar using this
 button on a controller* in Settings → Gaming → Xbox Game Bar, or use F1. In the guide, LB and RB (or Page Up and
-Page Down) flip the blades, A selects, B goes back and Y quits the game (after asking). The settings changed there are kept in `dcc.toml`.
+Page Down) flip the blades, A selects, B goes back and Y quits the game (after asking).
+
+The guide's **Video** blade has the full screen and its mode (borderless or exclusive), the resolution of the
+window or of the exclusive full screen, the render resolution (up to 4 times the console's), anti-aliasing (FXAA),
+texture filtering, vertical sync, the render path (fast or accurate) and the graphics API (Direct3D 12 or Vulkan);
+under each option, a line says what it does. **Settings** has the volume, the vibration and the guide's sounds.
+They are kept in `dcc.toml`, in the port's folder; if the game stops starting after a change, the launcher's
+**System → Reset game settings** puts them back to their defaults (the old ones stay in `dcc.previous.toml`).
 
 *Gamer picture*, in the guide, picks what the profile shows above the guide and on the "Who's playing?" screen:
 its avatar, one of the 13 pictures every Xbox 360 came with, or one of the two the game awards (locked until you
@@ -347,15 +362,18 @@ Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `d
 |---|---|---|
 | The launcher | **System → Log** | All its commands said since it opened |
 | Prepare, Build and the avatar awards | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | Their last run, whole; the run before is in `*.previous.log` |
-| The game | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | One for each time the game runs; the highest number is the latest |
+| The game | `logs\dcc_001.log`, `dcc_002.log`, ... | One for each time the game runs; the highest number is the latest. The oldest go past 20 MB |
+| The SDK's rexglue (achievements, code generation) | `rexglue-sdk\out\install\win-amd64\bin\logs\rexglue_001.log`, ... | One for each time it runs |
 | A report | `logs\nacho-recomp-report.txt` | The version, the PC and the logs that matter, made by **Report problem** (below) |
 
 When something fails, the launcher's message ends saying which log has all of it.
 
 When a build fails, the launcher cleans what earlier builds left (CMake's cache, the compiled files, the generated
 code) and builds once more from scratch by itself, so a build that was cut short doesn't need a clean install.
-**Build → Build from scratch** does the same at any time. Your saves are next to the game, in
-`out\build\win-amd64\Release\user\`: cleaning leaves them where they are, but don't delete the `out` folder by hand.
+**Build → Build from scratch** does the same at any time. Cleaning never touches what the game keeps: the saves,
+the profiles' game data, the DLC it installed and the shader cache in `user\`, and its settings in `dcc.toml`, both
+in the port's folder. Up to 0.1.4 they were next to the game, in `out\build\win-amd64\Release\`; the game moves
+them the first time it runs.
 
 ### Common errors
 
@@ -369,6 +387,8 @@ code) and builds once more from scratch by itself, so a build that was cut short
 | That AvatarAssetPack.toc is of a version the port does not read. | Use the avatar parts of the system update 17559 (`FFFE07DF00000002`). |
 | PyPI did not answer: is there internet? | cryptography and PyAV come from the internet the first time they are needed. Without them the title update still applies, only slower, and the guide's sounds are skipped: run **Prepare** again once online. |
 | dcc.exe is open: close the game and try again. | Close the game, then build again. |
+| The game closes as it starts, after a change in the guide's Video | **System → Reset game settings** in the launcher. |
+| rexglue.exe stopped with an error (0xC0000005, an access violation). | Send a report (**Report problem**): it has the rexglue log and which Visual C++ runtime each program used. From 0.1.5 the release brings its own runtime next to rexglue.exe and the launcher puts one next to dcc.exe. |
 | The compiler crashed even with one file at a time. | Close other programs, check that the drive has free space and build again. If it keeps happening, open an issue with `logs\build.log`. |
 | assets/default.xex is version ..., which the port doesn't know | **Prepare** again with a title update the port knows (0.0.1.2 or 0.0.2.2): it starts from the original game. |
 | cmake.exe stopped with an error (1). | The launcher has already cleaned and tried again from scratch. The lines just above it in the log say why, and `logs\build.log` has all of it. |
@@ -419,7 +439,7 @@ nacho-recomp/
 ```
 
 `assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/`, `out/`,
-`launcher/python/` and `logs/` are local only and ignored by git.
+`launcher/python/`, `logs/`, `user/` and `dcc.toml` are local only and ignored by git.
 
 ## Tools
 
@@ -457,7 +477,8 @@ nacho-recomp/
 - [ ] Local leaderboards with the best times
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
-- [ ] Enhancements: resolution and widescreen (the game already runs at 60 fps)
+- [x] Graphics options in the guide: resolution, render resolution up to 4x, anti-aliasing, texture filtering,
+  render path and graphics API (the game already runs at 60 fps)
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation
 

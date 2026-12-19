@@ -108,9 +108,9 @@ flowchart LR
 | **Sistema** | Windows 10 64-bit | Windows 11 64-bit |
 | **Processador** | Intel Core i5-4460 ou AMD Ryzen 3 1200 | Intel Core i5-12400 ou AMD Ryzen 5 5600 (testado num i5-13450HX) |
 | **Memória** | 8 GB | 16 GB |
-| **Placa de vídeo** | NVIDIA GeForce GTX 750 Ti, AMD Radeon RX 460 ou Intel HD Graphics 530 | NVIDIA GeForce RTX 3050 (testada) ou AMD Radeon RX 5500 XT |
+| **Placa de vídeo** | NVIDIA GeForce GTX 750 Ti ou AMD Radeon RX 460 | NVIDIA GeForce RTX 3050 (testada) ou AMD Radeon RX 5500 XT |
 | **Armazenamento** | 2 GB para o jogo e a compilação, e uns 10 GB para o Visual Studio | O mesmo, num SSD |
-| **Primeira compilação** | Uns 12 a 15 minutos | Uns 2 minutos e meio |
+| **Primeira compilação** | Uns 10 minutos | Uns 2 minutos e meio |
 
 O que as peças precisam suportar:
 
@@ -119,13 +119,21 @@ O que as peças precisam suportar:
   compilação compila um arquivo por thread ao mesmo tempo, então menos threads deixam a primeira compilação mais
   longa.
 - **Placa de vídeo:** DirectX 12 com feature level 11_0, que o renderizador pede. A NVIDIA tem desde a GeForce 600
-  (Kepler), a AMD desde a Radeon HD 7000 (GCN) e a Intel desde a HD Graphics do Core de 4ª geração (Haswell).
+  (Kepler), a AMD desde a Radeon HD 7000 (GCN) e a Intel desde a HD Graphics do Core de 4ª geração (Haswell),
+  mas os vídeos integrados dessa época são lentos demais para jogar (abaixo).
 - **Memória:** cada compilador trabalhando usa uns 0,3 GB, e a compilação roda tantos quantos threads o
   processador tiver, mais dois. Quando a memória acaba, o launcher compila de novo com menos de cada vez.
 
-Só o PC recomendado foi testado. O mínimo é uma estimativa a partir do que a compilação e o renderizador
-precisam: se você jogar em algo parecido, conte como foi numa
-[issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
+Testados até agora:
+
+| PC | Primeira compilação | Jogo |
+|---|---|---|
+| Intel Core i5-13450HX, 16 GB, NVIDIA GeForce RTX 3050 6 GB | 2 min 20 s | 60 fps |
+| Intel Core i5-6300HQ (4 threads), Intel HD Graphics 530 | 9 min | 9 a 11 fps: lento demais para jogar |
+
+O mínimo é uma estimativa a partir do que a compilação e o renderizador precisam, e desses dois. Em vídeo
+integrado, experimente **Modo de renderização → Rápido** na lâmina Vídeo do guia. Se você jogar em outra coisa,
+conte como foi numa [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
 
 ### O que você precisa
 
@@ -284,7 +292,14 @@ python tools\prepare_sounds.py --pacote "<atualização>\$SystemUpdate\su2007600
 Os sons são XMA, então o script precisa do PyAV (`pip install av`) ou do `ffmpeg` no PATH. Sem eles o guia fica
 mudo. No Windows, a Xbox Game Bar pega o botão Guide por padrão: desligue *Abrir a Xbox Game Bar usando este botão
 em um controle* em Configurações → Jogos → Xbox Game Bar, ou use o F1. No guia, LB e RB (ou Page Up e Page Down)
-trocam de lâmina, A seleciona, B volta e Y sai do jogo (depois de perguntar). As configurações mudadas ali ficam salvas no `dcc.toml`.
+trocam de lâmina, A seleciona, B volta e Y sai do jogo (depois de perguntar).
+
+A lâmina **Vídeo** do guia tem a tela cheia e o modo dela (sem bordas ou exclusiva), a resolução da janela ou da
+tela cheia exclusiva, a resolução de renderização (até 4 vezes a do console), o anti-aliasing (FXAA), o filtro de
+texturas, a sincronia vertical, o modo de renderização (rápido ou preciso) e a API gráfica (Direct3D 12 ou Vulkan);
+embaixo de cada opção, uma linha diz o que ela faz. **Configurações** tem o volume, a vibração e os sons do guia.
+Elas ficam no `dcc.toml`, na pasta do port; se o jogo parar de abrir depois de uma mudança, o **Sistema →
+Restaurar ajustes** do launcher volta tudo para o padrão (as antigas ficam no `dcc.previous.toml`).
 
 *Imagem do jogador*, no guia, escolhe o que o perfil mostra em cima do guia e na tela "Quem vai jogar?": o avatar,
 uma das 13 imagens que vinham em todo Xbox 360, ou uma das duas que o jogo dá (bloqueadas até você ganhar). As
@@ -350,16 +365,18 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 |---|---|---|
 | O launcher | **Sistema → Registro** | Tudo o que os comandos dele disseram desde que abriu |
 | Preparar, Compilar e os prêmios de avatar | `logs\prepare.log`, `logs\build.log`, `logs\awards.log` | A última execução, inteira; a anterior fica em `*.previous.log` |
-| O jogo | `out\build\win-amd64\Release\logs\dcc_001.log`, `dcc_002.log`, ... | Um para cada vez que o jogo abre; o número mais alto é o mais recente |
+| O jogo | `logs\dcc_001.log`, `dcc_002.log`, ... | Um para cada vez que o jogo abre; o número mais alto é o mais recente. Os mais antigos saem depois de 20 MB |
+| O rexglue do SDK (conquistas, geração de código) | `rexglue-sdk\out\install\win-amd64\bin\logs\rexglue_001.log`, ... | Um para cada vez que ele roda |
 | Um relatório | `logs\nacho-recomp-report.txt` | A versão, o PC e os registros que importam, feito pelo **Avisar do problema** (abaixo) |
 
 Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem tudo.
 
 Quando uma compilação falha, o launcher limpa o que as compilações anteriores deixaram (o cache do CMake, os
 arquivos compilados, o código gerado) e compila mais uma vez do zero sozinho, então uma compilação interrompida
-não precisa de uma instalação limpa. O **Compilar → Compilar do zero** faz o mesmo a qualquer hora. Os seus saves
-ficam ao lado do jogo, em `out\build\win-amd64\Release\user\`: a limpeza deixa eles onde estão, mas não apague a
-pasta `out` na mão.
+não precisa de uma instalação limpa. O **Compilar → Compilar do zero** faz o mesmo a qualquer hora. A limpeza nunca
+mexe no que o jogo guarda: os saves, os dados de jogo dos perfis, a DLC que ele instalou e o cache de shaders em
+`user\`, e as configurações dele no `dcc.toml`, os dois na pasta do port. Até a 0.1.4 eles ficavam ao lado do jogo,
+em `out\build\win-amd64\Release\`; o jogo muda eles de lugar na primeira vez que abre.
 
 ### Erros comuns
 
@@ -373,6 +390,8 @@ pasta `out` na mão.
 | Esse AvatarAssetPack.toc é de uma versão que o port não lê. | Use as peças de avatar da atualização de sistema 17559 (`FFFE07DF00000002`). |
 | O PyPI não respondeu: tem internet? | O cryptography e o PyAV vêm da internet na primeira vez que são usados. Sem eles o title update é aplicado do mesmo jeito, só que mais devagar, e os sons do guia ficam de fora: rode o **Preparar** de novo quando tiver internet. |
 | O dcc.exe está aberto: feche o jogo e tente de novo. | Feche o jogo e compile de novo. |
+| O jogo fecha ao abrir, depois de uma mudança no Vídeo do guia | **Sistema → Restaurar ajustes**, no launcher. |
+| rexglue.exe parou com um erro (0xC0000005, um acesso inválido à memória). | Mande um relatório (**Avisar do problema**): ele tem o registro do rexglue e qual runtime do Visual C++ cada programa usou. Desde a 0.1.5 o release traz o próprio runtime junto do rexglue.exe e o launcher põe um junto do dcc.exe. |
 | O compilador travou mesmo compilando um arquivo de cada vez. | Feche outros programas, veja se o disco tem espaço livre e compile de novo. Se continuar, abra uma issue com o `logs\build.log`. |
 | O assets/default.xex é a versão ..., que o port não conhece | **Prepare** de novo com um title update que o port conhece (0.0.1.2 ou 0.0.2.2): ele parte do jogo original. |
 | cmake.exe parou com um erro (1). | O launcher já limpou e tentou de novo do zero. As linhas logo acima no registro dizem o motivo, e o `logs\build.log` tem tudo. |
@@ -424,7 +443,7 @@ nacho-recomp/
 ```
 
 `assets/`, `update/`, `dlc/`, `avatar/`, `sounds/`, `gamerpics/`, `profiles/`, `dumps/`, `rexglue-sdk/`, `generated/`, `out/`,
-`launcher/python/` e `logs/` ficam só na sua máquina e são ignorados pelo git.
+`launcher/python/`, `logs/`, `user/` e `dcc.toml` ficam só na sua máquina e são ignorados pelo git.
 
 ## Ferramentas
 
@@ -462,7 +481,8 @@ nacho-recomp/
 - [ ] Placar local com os melhores tempos
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
-- [ ] Melhorias: resolução e widescreen (o jogo já roda a 60 fps)
+- [x] Opções gráficas no guia: resolução, resolução de renderização até 4x, anti-aliasing, filtro de texturas,
+  modo de renderização e API gráfica (o jogo já roda a 60 fps)
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português
 

@@ -102,7 +102,45 @@ const char* T(const char* en) {
       {"Full screen", "Tela cheia"},
       {"Vertical sync", "Sincronia vertical"},
       {"Aspect ratio", "Propor\xC3\xA7\xC3\xA3o da tela"},
-      {"Resolution scale", "Escala da resolu\xC3\xA7\xC3\xA3o"},
+      {"Screen", "Tela"},
+      {"Full screen mode", "Modo de tela cheia"},
+      {"Borderless", "Sem bordas"},
+      {"Exclusive", "Exclusiva"},
+      {"Resolution", "Resolu\xC3\xA7\xC3\xA3o"},
+      {"Automatic", "Autom\xC3\xA1tica"},
+      {"Quality", "Qualidade"},
+      {"Render resolution", "Resolu\xC3\xA7\xC3\xA3o de renderiza\xC3\xA7\xC3\xA3o"},
+      {"1x (original)", "1x (original)"},
+      {"Anti-aliasing", "Anti-aliasing"},
+      {"FXAA (strong)", "FXAA (forte)"},
+      {"Texture filtering", "Filtro de texturas"},
+      {"The game's", "O do jogo"},
+      {"Performance", "Desempenho"},
+      {"Render path", "Modo de renderiza\xC3\xA7\xC3\xA3o"},
+      {"Auto", "Autom\xC3\xA1tico"},
+      {"Fast", "R\xC3\xA1pido"},
+      {"Accurate", "Preciso"},
+      {"Graphics API", "API gr\xC3\xA1" "fica"},
+      {"Off plays in a window you can resize and move.",
+       "Desligado, o jogo roda numa janela que d\xC3\xA1 para redimensionar e mover."},
+      {"Exclusive takes the screen to the resolution below; borderless keeps the desktop's and switches windows faster.",
+       "A exclusiva muda a tela para a resolu\xC3\xA7\xC3\xA3o abaixo; a sem bordas mant\xC3\xA9m a da \xC3\xA1rea de trabalho e troca de janela mais r\xC3\xA1pido."},
+      {"The window's size, or the screen's in exclusive full screen. The game still draws at Render resolution.",
+       "O tamanho da janela, ou o da tela na tela cheia exclusiva. O jogo continua desenhando na Resolu\xC3\xA7\xC3\xA3o de renderiza\xC3\xA7\xC3\xA3o."},
+      {"The shape the window keeps when you resize it.",
+       "O formato que a janela mant\xC3\xA9m quando voc\xC3\xAA a redimensiona."},
+      {"Draws the game at 2, 3 or 4 times the console's resolution: sharper, and much heavier on the graphics card. Applies when the game starts again.",
+       "Desenha o jogo em 2, 3 ou 4 vezes a resolu\xC3\xA7\xC3\xA3o do console: mais n\xC3\xADtido, e bem mais pesado para a placa de v\xC3\xAD" "deo. Vale quando o jogo abrir de novo."},
+      {"Smooths jagged edges after the game draws a frame. Applies when the game starts again.",
+       "Suaviza os serrilhados depois que o jogo desenha cada quadro. Vale quando o jogo abrir de novo."},
+      {"Anisotropic filtering: keeps the track sharp into the distance. The game's is what the console drew.",
+       "Filtro anisotr\xC3\xB3pico: deixa a pista n\xC3\xADtida at\xC3\xA9 l\xC3\xA1 longe. O do jogo \xC3\xA9 o que o console desenhava."},
+      {"Waits for the screen before showing a frame, so nothing tears. The game runs at 60 fps either way.",
+       "Espera a tela antes de mostrar cada quadro, para a imagem n\xC3\xA3o rasgar. O jogo roda a 60 fps de qualquer jeito."},
+      {"Fast uses the graphics card's own render targets: try it on integrated graphics (Intel). Applies when the game starts again.",
+       "O r\xC3\xA1pido usa os render targets da pr\xC3\xB3pria placa de v\xC3\xAD" "deo: experimente em v\xC3\xAD" "deo integrado (Intel). Vale quando o jogo abrir de novo."},
+      {"Automatic is Direct3D 12. If the game doesn't start after a change, use Reset game settings in the launcher. Applies when the game starts again.",
+       "A autom\xC3\xA1tica \xC3\xA9 Direct3D 12. Se o jogo n\xC3\xA3o abrir depois de mudar, use Restaurar ajustes no launcher. Vale quando o jogo abrir de novo."},
       {"Stretch", "Esticar"},
       {"On", "Ligado"},
       {"Off", "Desligado"},
@@ -194,21 +232,75 @@ struct Option {
   const char* label;
   std::array<const char*, 2> names;  // the second, when set, takes the same value
   std::vector<Choice> choices;
+  const char* help = nullptr;        // under the panel while the option is focused, through T
 };
+
+// A title between options: no setting.
+Option Section(const char* label) { return {label, {nullptr, nullptr}, {}}; }
 
 const std::vector<Choice> kOnOff = {{"On", "true"}, {"Off", "false"}};
 
 const std::vector<Option>& VideoOptions() {
   static const std::vector<Option> options = {
-      {"Full screen", {"ui.fullscreen", nullptr}, kOnOff},
-      {"Vertical sync", {"gpu.vsync", nullptr}, kOnOff},
+      Section("Screen"),
+      {"Full screen", {"ui.fullscreen", nullptr}, kOnOff,
+       "Off plays in a window you can resize and move."},
+      {"Full screen mode",
+       {"ui.fullscreen_exclusive", nullptr},
+       {{"Borderless", "false"}, {"Exclusive", "true"}},
+       "Exclusive takes the screen to the resolution below; borderless keeps the desktop's and "
+       "switches windows faster."},
+      {"Resolution",
+       {"ui.resolution", nullptr},
+       {{"Automatic", ""},
+        {"1280x720", "1280x720"},
+        {"1600x900", "1600x900"},
+        {"1920x1080", "1920x1080"},
+        {"2560x1440", "2560x1440"},
+        {"3840x2160", "3840x2160"}},
+       "The window's size, or the screen's in exclusive full screen. The game still draws at "
+       "Render resolution."},
       {"Aspect ratio",
        {"ui.aspect_ratio", nullptr},
        {{"Stretch", "stretch"}, {"4:3", "4:3"}, {"16:9", "16:9"}, {"16:10", "16:10"},
-        {"21:9", "21:9"}}},
-      {"Resolution scale",
+        {"21:9", "21:9"}},
+       "The shape the window keeps when you resize it."},
+      Section("Quality"),
+      {"Render resolution",
        {"gpu.resolution_scale_x", "gpu.resolution_scale_y"},
-       {{"1x", "1"}, {"2x", "2"}, {"3x", "3"}, {"4x", "4"}}},
+       {{"1x (original)", "1"}, {"2x", "2"}, {"3x", "3"}, {"4x", "4"}},
+       "Draws the game at 2, 3 or 4 times the console's resolution: sharper, and much heavier on "
+       "the graphics card. Applies when the game starts again."},
+      {"Anti-aliasing",
+       {"gpu.xenos.swap_post_effect", nullptr},
+       {{"Off", "none"}, {"FXAA", "fxaa"}, {"FXAA (strong)", "fxaa_extreme"}},
+       "Smooths jagged edges after the game draws a frame. Applies when the game starts again."},
+      {"Texture filtering",
+       {"gpu.anisotropic_override", nullptr},
+       {{"The game's", "-1"},
+        {"Off", "0"},
+        {"2x", "2"},
+        {"4x", "3"},
+        {"8x", "4"},
+        {"16x", "5"}},
+       "Anisotropic filtering: keeps the track sharp into the distance. The game's is what the "
+       "console drew."},
+      {"Vertical sync", {"gpu.vsync", nullptr}, kOnOff,
+       "Waits for the screen before showing a frame, so nothing tears. The game runs at 60 fps "
+       "either way."},
+      Section("Performance"),
+      {"Render path",
+       {"video.render_path", nullptr},
+       {{"Auto", "auto"}, {"Fast", "fast"}, {"Accurate", "accurate"}},
+       "Fast uses the graphics card's own render targets: try it on integrated graphics (Intel). "
+       "Applies when the game starts again."},
+#ifdef _WIN32
+      {"Graphics API",
+       {"video.graphics_api", nullptr},
+       {{"Automatic", "auto"}, {"Direct3D 12", "d3d12"}, {"Vulkan", "vulkan"}},
+       "Automatic is Direct3D 12. If the game doesn't start after a change, use Reset game "
+       "settings in the launcher. Applies when the game starts again."},
+#endif
   };
   return options;
 }
@@ -752,6 +844,16 @@ class Guide final : public rex::ui::DialogBase {
       case kSystem: {
         const auto& options = id == kVideo ? VideoOptions() : SystemOptions();
         for (size_t i = 0; i < options.size(); ++i) {
+          if (!options[i].names[0]) {
+            Row row;
+            row.label = T(options[i].label);
+            row.header = true;
+            rows.push_back(std::move(row));
+            continue;
+          }
+          if (!FindSetting(options[i].names[0])) {
+            continue;  // its module isn't loaded (a driver of another platform)
+          }
           std::string raw;
           const int choice = CurrentChoice(options[i], &raw);
           Row row;
@@ -1887,6 +1989,17 @@ class Guide final : public rex::ui::DialogBase {
     if (detail_ < 0 && !picker_) {
       // As the console's guide had Y for its dashboard, Y leaves the game.
       hint('Y', T("Quit game"));
+    }
+    // What the focused option does, under the buttons.
+    const Option* option = detail_ < 0 && !picker_ ? FocusedOption() : nullptr;
+    if (option && option->help) {
+      const float size = S(18);
+      const float wrap = p1_.x - p0_.x - S(28);
+      const ImVec2 at = {p0_.x + S(14), y + S(22)};
+      ImFont* font = fonts_.Get(false);
+      dl->AddText(font, size, {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.7f), T(option->help),
+                  nullptr, wrap);
+      dl->AddText(font, size, at, C(206, 212, 220), T(option->help), nullptr, wrap);
     }
   }
 

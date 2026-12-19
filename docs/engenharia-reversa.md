@@ -355,3 +355,74 @@ perdia a corrida.
   jogo trancadas; escolher grava o perfil e troca a imagem em cima do guia e no card do perfil. Um prêmio
   simulado (chamando o `Award` do port, não o jogo) mostrou o aviso e destrancou a logo. No Windows o jogo deu
   as duas de verdade, com os avisos.
+
+## Os dois title updates (2026-12-17)
+
+O jogo teve dois title updates, e o port aceita os dois (issue #7: quem tinha o primeiro via o jogo recusar).
+Os nomes dos pacotes vão ao contrário da ordem:
+
+| Pacote (em `000B0000`) | XEX depois do patch | Conquistas | O que muda |
+|---|---|---|---|
+| `tu00000002_00000000` | 0.0.1.2 (primeiro) | 12 | Save em arquivo, prêmios de avatar, DLC City Lights |
+| `tu00000001_00000000` | 0.0.2.2 (segundo) | 15 | O mesmo, mais as 3 conquistas da City Lights |
+
+- O `patch.pak` dos dois é idêntico byte a byte, e os dois trazem os mesmos dois prêmios de avatar (o
+  `AvatarAwards` muda só nos bytes do pacote). O layout do `.data` é o mesmo: o array dos jogadores fica em
+  `[0x82C047A0]` e os offsets dos objetos (flag de progresso em `+5708` etc.) são iguais, então o
+  `kLayout` do `src/autosave.cpp` serve aos dois.
+- **Qual versão um update gera**: o `default.xexp` é um XEX delta, e o header opcional `0x000005FF` (delta
+  descriptor) traz a versão de destino em `+4` e a de origem em `+8`. A versão do `default.xex` vem do execution
+  info (`0x00040006`, `+4`). `launcher/py/nacho_setup.py` lê as duas (`title_update_target`, `xex_version`) e
+  aplica o mais novo que tiver, sempre a partir do original (`default.base.xex`).
+- **Como os endereços do 0.0.2.2 viraram os do 0.0.1.2**: hash das instruções de cada função do `.pdata`,
+  mascarando o que muda de lugar entre os dois executáveis (os deslocamentos de `bl`, os imediatos de `lis` e os
+  deslocamentos baseados neles); para as funções fora do `.pdata`, busca do padrão de bytes; e para as que
+  sobravam ambíguas, os vizinhos na mesma vtable. Ferramentas e imagens fora do repositório (`xexmap.py`,
+  `pdata.py`, `match.py`).
+
+| | 0.0.2.2 | 0.0.1.2 |
+|---|---|---|
+| Resultado da corrida local | `sub_829D2880` | `sub_829D24A0` |
+| Resultado via NETMANXA | `sub_82987048` | `sub_82986E80` |
+| `SetLvlConfNextLevel` | `sub_829DB2B0` | `sub_829DAE28` |
+| `SetLvlConfReplay` | `sub_829DB250` | `sub_829DADC8` |
+| `SetLvlConfTrack` | `sub_829DCF18` | `sub_829DCA90` |
+| Tick do perfil | `sub_8297D6E8` | `sub_8297D520` |
+| Grava um jogador | `sub_8297BE00` | `sub_8297BC38` |
+| Update do jogador (prêmios de avatar) | `sub_8297C668` | `sub_8297C4A0` |
+| `XUserAwardAvatarAssets` | `sub_82263E10` | `sub_82264390` |
+| `XInputGetState` | `sub_822643E8` | `sub_82264968` |
+| `XInputGetStateEx` | `sub_822643E0` | `sub_82264960` |
+| `XInputGetKeystroke` | `sub_822644C0` | `sub_82264A40` |
+| Busca no mapa (`sub_821B0780`) | igual | igual |
+| Switch sem limite (o do manifest) | `0x82771EE4` | `0x8277215C` (+0x278, e os labels também) |
+
+- Cada versão tem o próprio manifest e o próprio código gerado: `dcc_manifest.toml` → `generated/default`,
+  `dcc_tu1_manifest.toml` → `generated/tu1`, `dcc_tu_manifest.toml` → `generated/tu`. O CMake escolhe pela versão
+  do `assets/default.xex` (`DCC_TITLE_UPDATE` = 0, 1 ou 2) e o código do port escolhe os endereços pelos `#if`.
+- Teste no container com o 0.0.1.2: codegen, as 181 compilações e o link passaram; o jogo abriu até a intro da
+  Microsoft Game Studios com o `patch.pak` montado, a City Lights instalada e os dois prêmios carregados.
+
+## Vídeo e as pastas do jogo (2026-12-19)
+
+- **O caminho dos render targets** no D3D12 do SDK, quando ninguém escolhe, é ROV (`kPixelShaderInterlock`, o
+  EDRAM emulado nos shaders) nas placas Intel e RTV (os render targets da própria placa) nas outras
+  (`src/gpu/xenos/d3d12/render_target_cache.cpp`). No teste com a Intel HD 530 o jogo rodou a 9–11 fps. O
+  `gpu.d3d12.render_target_path` é `kInitOnly`, então o guia não pode mudar com o jogo aberto: o port tem as
+  suas próprias `video.render_path` e `video.graphics_api` (`kRequiresRestart`, salvas no `dcc.toml`), e quando
+  o `dcc.toml` é lido no começo elas passam o valor para `gpu.d3d12.render_target_path` (`rtv`/`rov`),
+  `gpu.vulkan.render_target_path` (`fbo`/`fsi`) e `gpu.driver` na camada de título. O que o `dcc.toml` ou a linha
+  de comando derem direto para essas continua valendo mais.
+- **O modo de vídeo que o jogo vê**: o jogo chama `VdQueryVideoMode`, `XGetVideoMode` e
+  `VdGetCurrentDisplayInformation`. No SDK, quando `ui.video_mode_*` estão no padrão, o tamanho vem de
+  `ui.resolution` ou do tamanho da janela, então mudar a resolução da janela mudaria o que o jogo vê. O port fixa
+  `ui.video_mode_width/height` em 1280x720 (o que um console em 720p informa) na camada de título; a resolução
+  do guia muda só a janela ou a tela cheia exclusiva, e a nitidez vem da resolução de renderização
+  (`gpu.resolution_scale_x/y`). No Vulkan o SDK avisa que a escala é experimental e que este jogo apresenta de
+  um resolve sem escala.
+- **As pastas**: o `app.root` do SDK é a pasta do executável, então os saves (`user/`), o `dcc.toml` e os logs
+  ficavam em `out/build/win-amd64/Release/`, dentro do build que o *Compilar do zero* apaga. No `OnConfigure` o
+  port procura a pasta do port acima do executável (a que tem `CMakePresets.json` e `launcher/`), move para lá o
+  `user/` e o `dcc.toml` de uma versão anterior (se o `user/` não sair do lugar, o jogo continua usando o antigo)
+  e muda o `app.root` para ela. Os logs do jogo vão para `logs/`, junto dos do launcher, com
+  `log.folder_budget` de 20 MB (o SDK só apaga os `dcc_*.log`).

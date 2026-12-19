@@ -30,7 +30,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 The exit code is 0 when it worked. prepare, build, awards and compiler also
 write all they say, as text, to logs/<command>.log in the port's folder.
 """
-import argparse, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
+import argparse, glob, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -175,6 +175,14 @@ class Paths:
         self.build = os.path.join(root, 'out', 'build', PRESET)
         self.exe = os.path.join(self.build, 'Release', 'dcc' + EXE)
         self.tools = os.path.join(root, 'tools')
+        self.logs = os.path.join(root, 'logs')
+        # What the game keeps: the saves, the profiles' game data, the DLC it
+        # installed and the shader cache (user/), its settings (dcc.toml) and
+        # its logs, in the port's folder. Before 0.1.5 they were next to
+        # dcc.exe, inside the build; the game moves them the first time it runs.
+        self.user = os.path.join(root, 'user')
+        self.settings = os.path.join(root, 'dcc.toml')
+        self.exe_dir = os.path.dirname(self.exe)
 
     def sdk_config(self):
         return os.path.join(self.sdk, 'lib', 'cmake', 'rexglue', 'rexglueConfig.cmake')
@@ -189,10 +197,12 @@ def count_files(folder, *extensions):
 
 
 def installed_dlc(paths):
-    """The DLC the game installed (next to dcc.exe), or the packages in dlc/."""
-    installed = os.path.join(paths.build, 'Release', 'user', '0000000000000000',
-                             '%08X' % TITLE_ID, '00000002')
-    return count_files(installed) > 0 or count_files(paths.dlc) > 0
+    """The DLC the game installed (in user/, or next to dcc.exe before 0.1.5),
+    or the packages in dlc/."""
+    for user in (paths.user, os.path.join(paths.exe_dir, 'user')):
+        if count_files(os.path.join(user, '0000000000000000', '%08X' % TITLE_ID, '00000002')):
+            return True
+    return count_files(paths.dlc) > 0
 
 
 def status(paths):
@@ -231,7 +241,8 @@ def status(paths):
          title_image=title_image if os.path.isfile(title_image) else '',
          sdk=os.path.isfile(paths.sdk_config()),
          built=os.path.isfile(paths.exe),
-         exe=paths.exe)
+         exe=paths.exe,
+         settings=any(os.path.isfile(p) for p in settings_files(paths)))
 
 
 def cmd_status(paths, args):
@@ -626,7 +637,32 @@ def run_streamed(command, cwd, env=None, on_line=None):
         if any('permission denied' in l.lower() and 'dcc' in l.lower() for l in last):
             raise GameOpen(tr('dcc.exe is open: close the game and try again.',
                               'O dcc.exe está aberto: feche o jogo e tente de novo.'))
-        raise SetupError(tr('%s stopped with an error (%d).', '%s parou com um erro (%d).') % (name, code))
+        raise SetupError(tr('%s stopped with an error (%s).', '%s parou com um erro (%s).')
+                         % (name, exit_code_text(code)))
+
+
+# The codes Windows ends a program with when it crashes, as NTSTATUS values.
+CRASH_CODES = {
+    0xC0000005: ('an access violation', 'um acesso inválido à memória'),
+    0xC000001D: ('an instruction this CPU doesn\'t have', 'uma instrução que esta CPU não tem'),
+    0xC00000FD: ('a stack overflow', 'um estouro de pilha'),
+    0xC000007B: ('a DLL for another kind of Windows', 'uma DLL de outro tipo de Windows'),
+    0xC0000135: ('a DLL that wasn\'t found', 'uma DLL que não foi encontrada'),
+    0xC0000142: ('a DLL that failed to start', 'uma DLL que não conseguiu iniciar'),
+    0xC0000374: ('a damaged heap', 'uma memória (heap) corrompida'),
+    0xC0000409: ('a fail fast (stack buffer overrun)', 'um fail fast (estouro de buffer)'),
+}
+
+
+def exit_code_text(code):
+    """An exit code as a person can look it up: 0xC0000005 (an access
+    violation) for a crash, the number otherwise."""
+    if code < 0:
+        code &= 0xFFFFFFFF
+    if code < 0xC0000000:
+        return str(code)
+    what = CRASH_CODES.get(code)
+    return '0x%08X, %s' % (code, tr(*what)) if what else '0x%08X' % code
 
 
 def run_tool(paths, script, *args):
@@ -1031,6 +1067,77 @@ def cmd_prepare(paths, args):
 FOREIGN_PATH = re.compile(r'devkitpro|msys|mysys|cygwin|mingw|git\\usr\\bin', re.I)
 
 
+# The Visual C++ runtime's DLLs that the game and the SDK load.
+VC_RUNTIME = re.compile(r'^(msvcp140|vcruntime140)(_\w+)?\.dll$', re.I)
+
+
+def file_version(path):
+    """A Windows file's version, as a tuple; () when it has none."""
+    if not WINDOWS or not os.path.isfile(path):
+        return ()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        version = ctypes.windll.version
+        size = version.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return ()
+        data = ctypes.create_string_buffer(size)
+        if not version.GetFileVersionInfoW(path, 0, size, data):
+            return ()
+        info, length = ctypes.c_void_p(), wintypes.UINT()
+        if not version.VerQueryValueW(data, '\\', ctypes.byref(info), ctypes.byref(length)) or length.value < 16:
+            return ()
+        fixed = ctypes.cast(info, ctypes.POINTER(ctypes.c_uint32 * 4)).contents  # VS_FIXEDFILEINFO
+        return (fixed[2] >> 16, fixed[2] & 0xFFFF, fixed[3] >> 16, fixed[3] & 0xFFFF)
+    except Exception:
+        return ()
+
+
+def dotted(numbers):
+    """A file version tuple as text: 14.44.35211.0, or - when there is none."""
+    return '.'.join(map(str, numbers)) if numbers else '-'
+
+
+def vc_runtime_folders(paths, env=None):
+    """The folders with a copy of the Visual C++ runtime at hand: the SDK's
+    (the release has it next to rexglue.exe) and Visual Studio's redist."""
+    folders = [os.path.join(paths.sdk, 'bin')]
+    redist = next((v for k, v in (env or os.environ).items() if k.upper() == 'VCTOOLSREDISTDIR'), '')
+    if redist:
+        folders += sorted(glob.glob(os.path.join(redist, 'x64', 'Microsoft.VC*.CRT')))
+    return [f for f in folders if os.path.isfile(os.path.join(f, 'msvcp140.dll'))]
+
+
+def place_vc_runtime(paths, env):
+    """The Visual C++ runtime next to dcc.exe, the newest copy at hand, as
+    Microsoft allows for the files on its REDIST list. The game then doesn't
+    depend on the one the PC has installed, which can be older than what it
+    was built with, and crash."""
+    if not WINDOWS:
+        return
+    folders = vc_runtime_folders(paths, env)
+    if not folders:
+        log(tr('No copy of the Visual C++ runtime to put next to dcc.exe: the game uses the one Windows has.',
+               'Nenhuma cópia do runtime do Visual C++ para pôr junto do dcc.exe: o jogo usa a do Windows.'))
+        return
+    source = max(folders, key=lambda f: file_version(os.path.join(f, 'msvcp140.dll')))
+    try:
+        for name in os.listdir(source):
+            if not VC_RUNTIME.match(name):
+                continue
+            src, dst = os.path.join(source, name), os.path.join(paths.exe_dir, name)
+            if (not os.path.isfile(dst) or file_version(dst) != file_version(src)
+                    or os.path.getsize(dst) != os.path.getsize(src)):
+                shutil.copy2(src, dst)
+    except OSError as e:
+        log(tr('The Visual C++ runtime was not copied next to dcc.exe (%s): the game uses the one Windows has.',
+               'O runtime do Visual C++ não foi copiado para junto do dcc.exe (%s): o jogo usa o do Windows.') % e)
+        return
+    log(tr('Visual C++ runtime %s next to dcc.exe.', 'Runtime do Visual C++ %s junto do dcc.exe.')
+        % dotted(file_version(os.path.join(source, 'msvcp140.dll'))))
+
+
 def build_environment():
     """The environment to build in: on Windows, Visual Studio's x64 developer
     prompt (VsDevCmd.bat, as dev-shell.ps1 enters it), with its Clang first and
@@ -1170,10 +1277,11 @@ def fix_future_times(paths):
                '%d arquivos estavam com data no futuro: agora têm a data de hoje.') % fixed)
 
 
-# What the game keeps next to dcc.exe, which a clean build leaves alone: user/
-# (the saves, the profiles' game data, the DLC installed, the shader cache) and
-# logs/ (the game's own logs).
-KEEP_NEXT_TO_EXE = ('user', 'logs')
+# What the game kept next to dcc.exe before 0.1.5, which a clean build leaves
+# alone until the game moves it to the port's folder: user/ (the saves, the
+# profiles' game data, the DLC installed, the shader cache), dcc.toml (its
+# settings) and logs/ (its own logs).
+KEEP_NEXT_TO_EXE = ('user', 'dcc.toml', 'logs')
 
 
 def _writable_and_again(func, path, _):
@@ -1214,9 +1322,9 @@ def clean_build(paths):
             raise GameOpen(tr('%s could not be deleted (%s): is the game open? Close it and try again.',
                               'Não deu para apagar %s (%s): o jogo está aberto? Feche e tente de novo.')
                            % (os.path.relpath(path, paths.root), e.strerror or e))
-    log(tr('Cleaned what earlier builds left in out/build/%s and generated/ (the saves, in user/, stay).',
-           'Limpei o que as compilações anteriores deixaram em out/build/%s e generated/ (os saves, em user/, '
-           'ficam).') % PRESET)
+    log(tr('Cleaned what earlier builds left in out/build/%s and generated/ (the saves and the settings stay).',
+           'Limpei o que as compilações anteriores deixaram em out/build/%s e generated/ (os saves e as '
+           'configurações ficam).') % PRESET)
 
 
 def cmd_build(paths, args):
@@ -1334,6 +1442,7 @@ def cmd_build(paths, args):
     if not os.path.isfile(paths.exe):
         raise SetupError(tr('The build ended without %s.', 'A compilação terminou sem o %s.')
                          % os.path.basename(paths.exe))
+    place_vc_runtime(paths, env)
     progress(1.0)
     took = time.monotonic() - started
     log(tr('Built in %s.', 'Compilou em %s.') % duration(took))
@@ -1465,15 +1574,28 @@ def read_tail(path, lines):
     return text[-lines:], max(0, len(text) - lines)
 
 
-def latest_game_log(paths):
-    """The game's log of its last run: out/build/<preset>/Release/logs/dcc_NNN.log."""
-    folder = os.path.join(os.path.dirname(paths.exe), 'logs')
-    try:
-        logs = [os.path.join(folder, n) for n in os.listdir(folder)
-                if n.startswith('dcc_') and n.endswith('.log')]
-    except OSError:
-        return None
+def latest_log(prefix, *folders):
+    """The newest <prefix>_NNN.log in the folders, or None."""
+    logs = []
+    for folder in folders:
+        try:
+            logs += [os.path.join(folder, n) for n in os.listdir(folder)
+                     if n.startswith(prefix + '_') and n.endswith('.log')]
+        except OSError:
+            pass
     return max(logs, key=os.path.getmtime) if logs else None
+
+
+def latest_game_log(paths):
+    """The game's log of its last run: logs/dcc_NNN.log (next to dcc.exe
+    before 0.1.5)."""
+    return latest_log('dcc', paths.logs, os.path.join(paths.exe_dir, 'logs'))
+
+
+def latest_rexglue_log(paths):
+    """The log of the SDK's rexglue program (the achievements and the code
+    generation): rexglue-sdk/out/install/<preset>/bin/logs/rexglue_NNN.log."""
+    return latest_log('rexglue', os.path.join(paths.sdk, 'bin', 'logs'))
 
 
 def cmd_report(paths, args):
@@ -1499,6 +1621,12 @@ def cmd_report(paths, args):
         out.append('Free on the drive: %.1f GB' % (shutil.disk_usage(paths.root).free / 1024 ** 3))
     except OSError:
         pass
+    if WINDOWS:
+        system32 = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'msvcp140.dll')
+        out.append('Visual C++ runtime: Windows %s, next to dcc.exe %s, next to rexglue.exe %s' % (
+            dotted(file_version(system32)),
+            dotted(file_version(os.path.join(paths.exe_dir, 'msvcp140.dll'))),
+            dotted(file_version(os.path.join(paths.sdk, 'bin', 'msvcp140.dll')))))
     out += ['', '### Compiler']
     tools = toolchain()
     out.append('Visual Studio: %s' % (tools['visual_studio'] or 'not found'))
@@ -1507,9 +1635,14 @@ def cmd_report(paths, args):
     out += ['', '### The port\'s folder']
     state = status(paths)
     state['profiles'] = len(state['profiles'])  # how many, not who
-    for key in ('root', 'game', 'title_update', 'achievements', 'dlc', 'avatar_parts', 'avatar',
-                'avatar_awards', 'sounds', 'gamerpics', 'profiles', 'sdk', 'built'):
+    for key in ('root', 'game', 'title_update', 'xex_version', 'achievements', 'dlc', 'avatar_parts', 'avatar',
+                'avatar_awards', 'sounds', 'gamerpics', 'profiles', 'sdk', 'built', 'settings'):
         out.append('%s: %s' % (key, state[key]))
+    # The settings the guide changed (video, sound), as the game keeps them.
+    for path in settings_files(paths):
+        if os.path.isfile(path):
+            lines, _ = read_tail(path, 80)
+            out += ['', '### %s' % os.path.relpath(path, paths.root)] + lines
     # The logs: the one of what failed, else all of them; the game's last one
     # when the game is what failed, or when nothing in particular did.
     logs = []
@@ -1520,11 +1653,19 @@ def cmd_report(paths, args):
     logs.append(launcher_log)
     if failed in ('', 'play'):
         logs.append(latest_game_log(paths))
+    # rexglue reads the achievements (prepare, build) and generates the code
+    # (build): its own log, apart from the launcher's.
+    if failed in ('', 'prepare', 'build'):
+        logs.append(latest_rexglue_log(paths))
     for path in logs:
         if not path or not os.path.isfile(path):
             continue
         lines, cut = read_tail(path, 300 if path == launcher_log else 2500)
-        out += ['', '### %s' % os.path.relpath(path, paths.root)]
+        try:
+            shown = os.path.relpath(path, paths.root)
+        except ValueError:  # on another drive
+            shown = path
+        out += ['', '### %s' % shown]
         if cut:
             out.append('(%d lines before these are left out)' % cut)
         out += lines
@@ -1563,6 +1704,39 @@ def cmd_report(paths, args):
            'O navegador abre uma issue nova no GitHub: anexe o arquivo nela.')])
 
 
+def settings_files(paths):
+    """The game's settings (dcc.toml): in the port's folder, and next to
+    dcc.exe before 0.1.5."""
+    return [paths.settings, os.path.join(paths.exe_dir, 'dcc.toml')]
+
+
+def cmd_reset_settings(paths, args):
+    """The game's settings back to their defaults: dcc.toml becomes
+    dcc.previous.toml, which can be renamed back. The saves stay."""
+    moved = []
+    for path in settings_files(paths):
+        if not os.path.isfile(path):
+            continue
+        previous = os.path.join(os.path.dirname(path), 'dcc.previous.toml')
+        try:
+            os.replace(path, previous)
+        except OSError as e:
+            raise GameOpen(tr('%s could not be renamed (%s): is the game open? Close it and try again.',
+                              'Não deu para renomear o %s (%s): o jogo está aberto? Feche e tente de novo.')
+                           % (os.path.relpath(path, paths.root), e.strerror or e))
+        moved.append(os.path.relpath(previous, paths.root))
+    if moved:
+        lines = [tr('The game starts with its default settings: video, sound and the guide\'s.',
+                    'O jogo abre com as configurações padrão: vídeo, som e as do guia.'),
+                 tr('The old ones are in %s.', 'As antigas estão em %s.') % ', '.join(moved),
+                 tr('The saves and the profiles stay as they were.', 'Os saves e os perfis continuam como estavam.')]
+    else:
+        lines = [tr('The game already has its default settings.', 'O jogo já está com as configurações padrão.')]
+    for line in lines:
+        log(line)
+    emit('result', reset=bool(moved), lines=lines)
+
+
 COMMANDS = {
     'status': (cmd_status, 'what is ready and what is missing'),
     'toolchain': (cmd_toolchain, 'where the compiler and build tools are'),
@@ -1572,6 +1746,7 @@ COMMANDS = {
     'awards': (cmd_awards, 'takes the avatar items the game awards out of the title update'),
     'report': (cmd_report, 'saves logs/nacho-recomp-report.txt, to attach to an issue on GitHub'),
     'compiler': (cmd_compiler, 'opens Microsoft\'s installer with the C++ build tools and Clang selected'),
+    'reset-settings': (cmd_reset_settings, 'puts the game\'s settings (dcc.toml) back to their defaults'),
 }
 # The commands that do work, each with its file in logs/ (status, toolchain
 # and inspect only look, and the launcher runs them often).

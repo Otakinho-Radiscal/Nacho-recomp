@@ -198,6 +198,15 @@ const char* App::T(const char* en) const {
        "Falta: o A abre o instalador da Microsoft com o C++ e o Clang já marcados."},
       {"Getting the compiler", "Buscando o compilador"},
       {"Build from scratch", "Compilar do zero"},
+      {"Reset game settings", "Restaurar ajustes"},
+      {"Resetting the game's settings", "Restaurando as configura\xC3\xA7\xC3\xB5" "es do jogo"},
+      {"The game is open: close it first.", "O jogo est\xC3\xA1 aberto: feche ele antes."},
+      {"Changed", "Alteradas"},
+      {"Default", "Padr\xC3\xA3o"},
+      {"Puts the game's settings (video, sound, the guide's) back to their defaults, for when the game doesn't start after a change. The saves stay.",
+       "Volta as configura\xC3\xA7\xC3\xB5" "es do jogo (v\xC3\xAD" "deo, som, as do guia) para o padr\xC3\xA3o, para quando o jogo n\xC3\xA3o abre depois de uma mudan\xC3\xA7" "a. Os saves ficam."},
+      {"If it closes as it starts after a change in the guide's Video, Reset game settings in System puts the settings back.",
+       "Se ele fecha ao abrir depois de uma mudan\xC3\xA7" "a no V\xC3\xAD" "deo do guia, Restaurar ajustes, em Sistema, volta as configura\xC3\xA7\xC3\xB5" "es."},
       {"Building from scratch", "Compilando do zero"},
       {"Deletes CMake's cache, the compiled files and the generated code, and builds again as after "
        "a clean install. The saves stay.",
@@ -409,6 +418,11 @@ void App::Build() {
   system.tiles.push_back({T("Report a problem"), "",
                           T("Saves a file with your PC's details and the latest logs, and opens a new issue on GitHub to attach it to."),
                           Do::kReport, Pictogram::kAlert});
+  system.tiles.push_back({T("Reset game settings"),
+                          !known ? "" : status_["settings"].boolean() ? T("Changed") : T("Default"),
+                          T("Puts the game's settings (video, sound, the guide's) back to their defaults, for when the "
+                            "game doesn't start after a change. The saves stay."),
+                          Do::kResetSettings, Pictogram::kRefresh});
   system.tiles.push_back({T("Quit"), "", T("Closes the launcher."), Do::kQuit, Pictogram::kPower});
 
   for (Channel& channel : channels_) {
@@ -904,6 +918,18 @@ void App::Activate() {
     case Do::kReport: ReportProblem(); break;
     case Do::kInstallCompiler: StartTask(T("Getting the compiler"), {"compiler"}); break;
     case Do::kCleanBuild: StartTask(T("Building from scratch"), {"build", "--clean"}); break;
+    case Do::kResetSettings:
+      if (game_) {
+        // It would save them again: the guide writes dcc.toml.
+        CloseDialog();
+        dialog_ = std::make_unique<Dialog>();
+        dialog_->title = T("Reset game settings");
+        dialog_->error = T("The game is open: close it first.");
+        dialog_->done = true;
+        break;
+      }
+      StartTask(T("Resetting the game's settings"), {"reset-settings"});
+      break;
     case Do::kShowLog: {
       dialog_ = std::make_unique<Dialog>();
       dialog_->title = T("Everything the commands said");
@@ -1009,7 +1035,9 @@ void App::WatchGame() {
   dialog_->command = "play";
   dialog_->title = T("The game closed with an error");
   dialog_->error = text;
-  dialog_->lines = {T("Its log says what happened: Y makes a report with it.")};
+  dialog_->lines = {T("Its log says what happened: Y makes a report with it."),
+                    T("If it closes as it starts after a change in the guide's Video, Reset game settings in "
+                      "System puts the settings back.")};
   dialog_->done = true;
   SDL_RestoreWindow(window_);
   SDL_RaiseWindow(window_);
@@ -2028,7 +2056,7 @@ void App::DrawLegend(ImDrawList* dl) {
 // between nacho_setup.py's), "Took 12:30" when it's done.
 std::string App::DialogClock(const Dialog& d) const {
   if (d.command.empty() || d.command == "inspect" || d.command == "play" || d.command == "report" ||
-      d.command == "compiler") {
+      d.command == "compiler" || d.command == "reset-settings") {
     return {};  // quick, or not a command (the log, the game that closed)
   }
   const std::string spent = Clock((d.done ? d.ended_at : Now()) - d.started_at);

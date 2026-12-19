@@ -37,8 +37,13 @@ compile_commands.json
 
 # Python embutido do launcher (o release traz; o workflow release.yml monta)
 /launcher/python/
-# registros dos comandos do launcher (prepare, build, awards)
+# registros dos comandos do launcher (prepare, build, awards) e do jogo (dcc_NNN.log)
 /logs/
+# o que o jogo guarda: saves, dados dos perfis, DLC instalada, cache de shaders,
+# e as configurações (desde a 0.1.5 na raiz, antes ao lado do dcc.exe)
+/user/
+/dcc.toml
+/dcc.previous.toml
 
 # Python
 __pycache__/
