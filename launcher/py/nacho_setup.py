@@ -30,7 +30,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 The exit code is 0 when it worked. prepare, build, awards and compiler also
 write all they say, as text, to logs/<command>.log in the port's folder.
 """
-import argparse, hashlib, importlib.util, json, locale, os, platform, re, shutil, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
+import argparse, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -136,6 +136,10 @@ def tr(en, pt):
 
 class SetupError(Exception):
     """Something the player can fix: shown as it is, without a traceback."""
+
+
+class GameOpen(SetupError):
+    """dcc.exe is running: its folder can't be written, nor cleaned."""
 
 
 def system_language():
@@ -620,8 +624,8 @@ def run_streamed(command, cwd, env=None, on_line=None):
     code = process.wait()
     if code != 0:
         if any('permission denied' in l.lower() and 'dcc' in l.lower() for l in last):
-            raise SetupError(tr('dcc.exe is open: close the game and try again.',
-                                'O dcc.exe está aberto: feche o jogo e tente de novo.'))
+            raise GameOpen(tr('dcc.exe is open: close the game and try again.',
+                              'O dcc.exe está aberto: feche o jogo e tente de novo.'))
         raise SetupError(tr('%s stopped with an error (%d).', '%s parou com um erro (%d).') % (name, code))
 
 
@@ -1166,6 +1170,55 @@ def fix_future_times(paths):
                '%d arquivos estavam com data no futuro: agora têm a data de hoje.') % fixed)
 
 
+# What the game keeps next to dcc.exe, which a clean build leaves alone: user/
+# (the saves, the profiles' game data, the DLC installed, the shader cache) and
+# logs/ (the game's own logs).
+KEEP_NEXT_TO_EXE = ('user', 'logs')
+
+
+def _writable_and_again(func, path, _):
+    """For shutil.rmtree: a read-only file (copied off a console, say) is made
+    writable and deleted again."""
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
+
+
+def clean_build(paths):
+    """Takes away what earlier builds left, as a clean install would: CMake's
+    cache, Ninja's files, the compiled files (out/build/<preset>) and the
+    generated C++ (generated/). The next build starts from scratch. What the
+    game keeps next to dcc.exe stays (KEEP_NEXT_TO_EXE), and so does everything
+    out of those two folders: the game's files, the profiles, the SDK."""
+    build = os.path.join(paths.root, 'out', 'build', PRESET)
+    doomed = []
+    if os.path.isdir(build):
+        for name in os.listdir(build):
+            path = os.path.join(build, name)
+            if name in ('Release', 'Debug', 'RelWithDebInfo') and os.path.isdir(path):
+                doomed += [os.path.join(path, n) for n in os.listdir(path) if n not in KEEP_NEXT_TO_EXE]
+            else:
+                doomed.append(path)
+    generated = os.path.join(paths.root, 'generated')
+    if os.path.isdir(generated):
+        doomed.append(generated)
+    for path in doomed:
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, onerror=_writable_and_again)
+            else:
+                try:
+                    os.remove(path)
+                except PermissionError:
+                    _writable_and_again(os.remove, path, None)
+        except OSError as e:
+            raise GameOpen(tr('%s could not be deleted (%s): is the game open? Close it and try again.',
+                              'Não deu para apagar %s (%s): o jogo está aberto? Feche e tente de novo.')
+                           % (os.path.relpath(path, paths.root), e.strerror or e))
+    log(tr('Cleaned what earlier builds left in out/build/%s and generated/ (the saves, in user/, stay).',
+           'Limpei o que as compilações anteriores deixaram em out/build/%s e generated/ (os saves, em user/, '
+           'ficam).') % PRESET)
+
+
 def cmd_build(paths, args):
     """The README's step 4: configure with CMake and build the Release
     configuration with Ninja, in Visual Studio's environment."""
@@ -1207,27 +1260,68 @@ def cmd_build(paths, args):
     log('Ninja: %s' % ninja)
     if os.path.isabs(ninja):
         env[path_key] = os.path.dirname(ninja) + os.pathsep + env.get(path_key, '')
-    step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
     # The SDK in this folder, by name: find_package would also look on the
     # PATH, and take another copy's SDK when one is there.
     sdk = os.path.dirname(paths.sdk_config())
-    run_streamed([cmake, '--preset', PRESET, '-DCMAKE_MAKE_PROGRAM=' + ninja, '-Drexglue_DIR=' + sdk],
-                 cwd=paths.root, env=env)
+    configure = [cmake, '--preset', PRESET, '-DCMAKE_MAKE_PROGRAM=' + ninja, '-Drexglue_DIR=' + sdk]
+    # Asked for (Build from scratch), or once after a failure: what earlier
+    # builds left goes, as with a clean install, and it builds again.
+    cleaned = False
+    if getattr(args, 'clean', False):
+        step('clean', tr('Cleaning the earlier build', 'Limpando a compilação anterior'))
+        clean_build(paths)
+        cleaned = True
+    step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
+    try:
+        run_streamed(configure, cwd=paths.root, env=env)
+    except GameOpen:
+        raise
+    except SetupError:
+        if cleaned:
+            raise
+        log(tr('CMake failed: cleaning what earlier builds left and trying again.',
+               'O CMake falhou: limpando o que as compilações anteriores deixaram e tentando de novo.'))
+        step('clean', tr('Cleaning the earlier build', 'Limpando a compilação anterior'))
+        clean_build(paths)
+        cleaned = True
+        step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
+        run_streamed(configure, cwd=paths.root, env=env)
     step('build', tr('Building', 'Compilando'))
     # When the compiler crashes (memory, most of the time), again with fewer
-    # files at a time: Ninja carries on from where it stopped.
+    # files at a time: Ninja carries on from where it stopped. When the build
+    # fails otherwise, once more from scratch: a build that was cut short or
+    # files from another version can leave things only a clean build gets past.
     jobs = None
+    again = False  # building again from scratch, after a failure
     while True:
         command = [cmake, '--build', '--preset', PRESET + '-release']
         if jobs:
             command += ['--parallel', str(jobs)]
-        watch = CrashWatch(BuildProgress(' (%s)' % at_a_time(jobs) if jobs else ''))
+        note = (' (%s)' % at_a_time(jobs) if jobs
+                else tr(' (from scratch)', ' (do zero)') if again else '')
+        watch = CrashWatch(BuildProgress(note))
         try:
             run_streamed(command, cwd=paths.root, env=env, on_line=watch)
             break
+        except GameOpen:
+            raise
         except SetupError:
             if not watch.crashed:
-                raise  # an error in the code, or a missing file: the log has it
+                if cleaned:
+                    raise  # it failed from scratch too: the log has why
+                log(tr('The build failed: cleaning what earlier builds left and building again from scratch '
+                       '(this takes as long as the first build).',
+                       'A compilação falhou: limpando o que as compilações anteriores deixaram e compilando de '
+                       'novo do zero (demora como a primeira compilação).'))
+                step('clean', tr('Cleaning the earlier build', 'Limpando a compilação anterior'))
+                clean_build(paths)
+                cleaned = True
+                step('configure', tr('Configuring (CMake)', 'Configurando (CMake)'))
+                run_streamed(configure, cwd=paths.root, env=env)
+                step('build', tr('Building from scratch', 'Compilando do zero'))
+                jobs = None
+                again = True
+                continue
             if jobs == 1:
                 raise SetupError(tr('The compiler crashed even with one file at a time. Close other programs '
                                     'and try again.',
@@ -1496,6 +1590,9 @@ def main():
             p.add_argument('path')
         if name == 'prepare':
             p.add_argument('--gamertag', help='the gamertag to import a profile with')
+        if name == 'build':
+            p.add_argument('--clean', action='store_true',
+                           help='first take away what earlier builds left (out/build, generated/)')
         if name == 'report':
             p.add_argument('--failed', help='the command that failed (prepare, build, play...)')
             p.add_argument('--error', help='what it said')

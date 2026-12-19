@@ -352,6 +352,11 @@ Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `d
 
 When something fails, the launcher's message ends saying which log has all of it.
 
+When a build fails, the launcher cleans what earlier builds left (CMake's cache, the compiled files, the generated
+code) and builds once more from scratch by itself, so a build that was cut short doesn't need a clean install.
+**Build → Build from scratch** does the same at any time. Your saves are next to the game, in
+`out\build\win-amd64\Release\user\`: cleaning leaves them where they are, but don't delete the `out` folder by hand.
+
 ### Common errors
 
 | Message | What to do |
@@ -366,7 +371,7 @@ When something fails, the launcher's message ends saying which log has all of it
 | dcc.exe is open: close the game and try again. | Close the game, then build again. |
 | The compiler crashed even with one file at a time. | Close other programs, check that the drive has free space and build again. If it keeps happening, open an issue with `logs\build.log`. |
 | assets/default.xex is version ..., which the port doesn't know | **Prepare** again with a title update the port knows (0.0.1.2 or 0.0.2.2): it starts from the original game. |
-| cmake.exe stopped with an error (1). | The lines just above it in the log say why, and `logs\build.log` has all of it. |
+| cmake.exe stopped with an error (1). | The launcher has already cleaned and tried again from scratch. The lines just above it in the log say why, and `logs\build.log` has all of it. |
 | Windows protected your PC | The installer isn't signed yet: **More info → Run anyway**. |
 
 ### Reporting a problem
@@ -452,7 +457,7 @@ nacho-recomp/
 - [ ] Local leaderboards with the best times
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
-- [ ] Enhancements: resolution, widescreen, frame rate
+- [ ] Enhancements: resolution and widescreen (the game already runs at 60 fps)
 - [ ] Modding: Lua scripts, `.wbr` templates, loose files under `data\`
 - [ ] Portuguese (pt-BR) translation
 

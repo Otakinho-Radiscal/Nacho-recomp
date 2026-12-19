@@ -355,6 +355,12 @@ As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, a
 
 Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem tudo.
 
+Quando uma compilação falha, o launcher limpa o que as compilações anteriores deixaram (o cache do CMake, os
+arquivos compilados, o código gerado) e compila mais uma vez do zero sozinho, então uma compilação interrompida
+não precisa de uma instalação limpa. O **Compilar → Compilar do zero** faz o mesmo a qualquer hora. Os seus saves
+ficam ao lado do jogo, em `out\build\win-amd64\Release\user\`: a limpeza deixa eles onde estão, mas não apague a
+pasta `out` na mão.
+
 ### Erros comuns
 
 | Mensagem | O que fazer |
@@ -369,7 +375,7 @@ Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem
 | O dcc.exe está aberto: feche o jogo e tente de novo. | Feche o jogo e compile de novo. |
 | O compilador travou mesmo compilando um arquivo de cada vez. | Feche outros programas, veja se o disco tem espaço livre e compile de novo. Se continuar, abra uma issue com o `logs\build.log`. |
 | O assets/default.xex é a versão ..., que o port não conhece | **Prepare** de novo com um title update que o port conhece (0.0.1.2 ou 0.0.2.2): ele parte do jogo original. |
-| cmake.exe parou com um erro (1). | As linhas logo acima no registro dizem o motivo, e o `logs\build.log` tem tudo. |
+| cmake.exe parou com um erro (1). | O launcher já limpou e tentou de novo do zero. As linhas logo acima no registro dizem o motivo, e o `logs\build.log` tem tudo. |
 | O Windows protegeu o computador | O instalador ainda não é assinado: **Mais informações → Executar assim mesmo**. |
 
 ### Avisando de um problema
@@ -456,7 +462,7 @@ nacho-recomp/
 - [ ] Placar local com os melhores tempos
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
-- [ ] Melhorias: resolução, widescreen, FPS
+- [ ] Melhorias: resolução e widescreen (o jogo já roda a 60 fps)
 - [ ] Modding: scripts Lua, templates `.wbr`, arquivos soltos em `data\`
 - [ ] Tradução para português
 

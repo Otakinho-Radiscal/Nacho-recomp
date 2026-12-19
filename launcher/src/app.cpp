@@ -197,6 +197,12 @@ const char* App::T(const char* en) const {
       {"Missing: A opens Microsoft's installer with C++ and Clang already selected.",
        "Falta: o A abre o instalador da Microsoft com o C++ e o Clang já marcados."},
       {"Getting the compiler", "Buscando o compilador"},
+      {"Build from scratch", "Compilar do zero"},
+      {"Building from scratch", "Compilando do zero"},
+      {"Deletes CMake's cache, the compiled files and the generated code, and builds again as after "
+       "a clean install. The saves stay.",
+       "Apaga o cache do CMake, os arquivos compilados e o código gerado, e compila de novo como numa "
+       "instalação limpa. Os saves ficam."},
       {"Saves a file with your PC's details and the latest logs, and opens a new issue on GitHub to attach it to.",
        "Salva um arquivo com os dados do seu PC e os últimos registros, e abre uma issue nova no GitHub para "
        "anexar."},
@@ -366,6 +372,10 @@ void App::Build() {
                          can_build ? T("Turns the game into a PC program. The first time takes a few minutes.")
                                    : T("Needs the game's files and the compiler first."),
                          Do::kBuild, Pictogram::kHammer, Look::kAction, State::kNone, !can_build});
+  build.tiles.push_back({T("Build from scratch"), "",
+                         T("Deletes CMake's cache, the compiled files and the generated code, and builds again as after "
+                           "a clean install. The saves stay."),
+                         Do::kCleanBuild, Pictogram::kRefresh, Look::kAction, State::kNone, !can_build});
   // What's missing of them, A gets from Microsoft's installer.
   const bool get_tools = tools_known && !tools;
   const Do get = get_tools ? Do::kInstallCompiler : Do::kNothing;
@@ -893,6 +903,7 @@ void App::Activate() {
     case Do::kAvatars: OpenAvatars(); break;
     case Do::kReport: ReportProblem(); break;
     case Do::kInstallCompiler: StartTask(T("Getting the compiler"), {"compiler"}); break;
+    case Do::kCleanBuild: StartTask(T("Building from scratch"), {"build", "--clean"}); break;
     case Do::kShowLog: {
       dialog_ = std::make_unique<Dialog>();
       dialog_->title = T("Everything the commands said");
