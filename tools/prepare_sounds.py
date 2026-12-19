@@ -77,10 +77,13 @@ def xma_to_wav(xma, out_path):
     if av is not None:
         container = av.open(io.BytesIO(xma))
         stream = container.streams.audio[0]
-        resampler = av.AudioResampler(format='s16', layout='mono' if stream.channels == 1
-                                      else 'stereo', rate=stream.rate)
+        # The decoder's channels and rate (newer PyAV warns when they're read off the stream).
+        codec = stream.codec_context
+        channels = 1 if codec.channels == 1 else 2
+        rate = codec.rate
+        resampler = av.AudioResampler(format='s16', layout='mono' if channels == 1 else 'stereo',
+                                      rate=rate)
         pcm = bytearray()
-        channels = 1 if stream.channels == 1 else 2
         for frame in container.decode(stream):
             for out in resampler.resample(frame):
                 pcm += bytes(out.planes[0])[:out.samples * 2 * channels]
@@ -89,7 +92,7 @@ def xma_to_wav(xma, out_path):
         with wave.open(out_path, 'wb') as w:
             w.setnchannels(channels)
             w.setsampwidth(2)
-            w.setframerate(stream.rate)
+            w.setframerate(rate)
             w.writeframes(bytes(pcm))
         return
     ffmpeg = shutil.which('ffmpeg')

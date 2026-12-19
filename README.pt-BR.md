@@ -61,9 +61,9 @@ pelo mantenedor antes de entrar.
   com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, a imagem do jogador, o editor de avatar,
   configurações de vídeo e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
   o `tools/prepare_sounds.py` o guia toca os sons do próprio console
-- **Conquistas**: as 12 conquistas do jogo (15 com o update) desbloqueiam e ficam salvas; o botão
+- **Conquistas**: as 12 conquistas do jogo (15 com o segundo update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
-- **Update e DLC**: o title update do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
+- **Updates e DLC**: qualquer um dos dois title updates do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
   partir de uma pasta; os prêmios de avatar do update (um chapéu da Union Jack e um helicóptero) aparecem num
   aviso quando você ganha e ficam no editor de avatar
 - **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
@@ -139,8 +139,8 @@ precisam: se você jogar em algo parecido, conte como foi numa
 | O quê | Onde fica no console | Pra que serve |
 |---|---|---|
 | **Doritos Crash Course** (title ID `58410A71`), obrigatório | `Content\0000000000000000\58410A71\000D0000\` | O jogo |
-| O title update dele (`tu00000001_00000000`) | `Content\0000000000000000\58410A71\000B0000\` | A versão 1.1: as conquistas da City Lights, o save em arquivo, os prêmios de avatar |
-| A DLC *City Lights* | `Content\0000000000000000\58410A71\00000002\` | Londres e Vegas (precisa do title update) |
+| Um dos dois title updates dele, o segundo se você tiver | `Content\0000000000000000\58410A71\000B0000\` | O save em arquivo, os prêmios de avatar e a DLC City Lights; o segundo também as três conquistas da DLC |
+| A DLC *City Lights* | `Content\0000000000000000\58410A71\00000002\` | Londres e Vegas (precisa de um title update) |
 | A **atualização de sistema 17559** (a versão USB, `$SystemUpdate`) | A atualização offline da Microsoft | As peças de avatar, os sons do guia, as imagens do jogador do console |
 | O seu **perfil** (`E000...`) | `Content\E000...\FFFE07D1\00010000\` | O seu avatar, a imagem do jogador, o XUID e as conquistas |
 
@@ -153,11 +153,15 @@ renomeada também serve.
 | O quê | Arquivo |
 |---|---|
 | O jogo | `58410A71\000D0000\AC156E0F6A8E78FA306375D57C1210050E46DE4E58` |
-| O title update | `58410A71\000B0000\tu00000001_00000000` |
+| O segundo title update (versão 0.0.2.2) | `58410A71\000B0000\tu00000001_00000000` |
+| O primeiro title update (versão 0.0.1.2) | `58410A71\000B0000\tu00000002_00000000` |
 | A DLC City Lights | `58410A71\00000002\5C5E4648EC4191422AD927380710447E3968017158` |
 | A atualização de sistema: sons e imagens do jogador | `$SystemUpdate\su20076000_00000000` |
 | A atualização de sistema: peças de avatar | `$SystemUpdate\FFFE07DF00000002` |
 | O seu perfil | `FFFE07D1\00010000\E000...`, com o nome do XUID do seu perfil |
+
+Os nomes dos title updates vão ao contrário da ordem deles: o `tu00000002` é o primeiro. Com os dois, o launcher
+aplica o segundo, seja qual for o nome; ele lê a versão a que cada um leva o jogo.
 
 **Região:** o port foi feito a partir da versão World, e o XEX dela está marcado para todas as regiões
 (`0xFFFFFFFF`). Uma cópia de um console de qualquer região deve funcionar, e nada no port confere a região.
@@ -295,10 +299,11 @@ o jogo deu ficam em `gamerpics.txt`.
 
 #### 6. Update e a DLC City Lights (opcional)
 
-A DLC *City Lights* (pistas de Londres e Vegas) precisa do title update do jogo, que também traz as três
-conquistas dela. O console aplica o update toda vez que o jogo carrega; um jogo recompilado precisa dele antes do
-codegen, então ele é aplicado no `default.xex` uma vez só. Pegue o pacote do update no HD do console
-(`Content\0000000000000000\58410A71\000B0000\tu00000001_00000000`) e rode:
+A DLC *City Lights* (pistas de Londres e Vegas) precisa de um title update. O jogo teve dois: o primeiro (versão
+0.0.1.2, o pacote `tu00000002_00000000`) e o segundo (0.0.2.2, `tu00000001_00000000`), que também traz as três
+conquistas da DLC. Use o segundo se tiver. O console aplica o update toda vez que o jogo carrega; um jogo
+recompilado precisa dele antes do codegen, então ele é aplicado no `default.xex` uma vez só. Pegue o pacote do
+update no HD do console (`Content\0000000000000000\58410A71\000B0000\`) e rode:
 
 ```powershell
 python tools\apply_title_update.py "<caminho do tu00000001_00000000>"
@@ -308,8 +313,9 @@ cmake --build --preset win-amd64-release
 
 O primeiro comando aplica o update no `assets\default.xex` (o original fica como `assets\default.base.xex`) e
 põe os outros arquivos do update em `update\`, que o jogo monta como `update:`. O segundo pega as conquistas
-novas. O build percebe a versão nova sozinho: passa a usar o `dcc_tu_manifest.toml` e gera o código em
-`generated\tu\`, então esse build demora como o primeiro. `python tools\apply_title_update.py --revert` volta o
+novas. O build percebe a versão nova sozinho: passa a usar o `dcc_tu_manifest.toml` (o `dcc_tu1_manifest.toml` com o
+primeiro update) e gera o código em `generated\tu\` (`generated\tu1\`), então esse build demora como o primeiro.
+Aplicar o outro update depois parte de novo do original, guardado em `assets\default.base.xex`. `python tools\apply_title_update.py --revert` volta o
 jogo original (rode o comando das conquistas de novo depois).
 
 Para a DLC, copie o pacote dela (`Content\0000000000000000\58410A71\00000002\<nome comprido>`) para uma pasta
@@ -362,6 +368,7 @@ Quando algo dá errado, a mensagem do launcher termina dizendo qual registro tem
 | O PyPI não respondeu: tem internet? | O cryptography e o PyAV vêm da internet na primeira vez que são usados. Sem eles o title update é aplicado do mesmo jeito, só que mais devagar, e os sons do guia ficam de fora: rode o **Preparar** de novo quando tiver internet. |
 | O dcc.exe está aberto: feche o jogo e tente de novo. | Feche o jogo e compile de novo. |
 | O compilador travou mesmo compilando um arquivo de cada vez. | Feche outros programas, veja se o disco tem espaço livre e compile de novo. Se continuar, abra uma issue com o `logs\build.log`. |
+| O assets/default.xex é a versão ..., que o port não conhece | **Prepare** de novo com um title update que o port conhece (0.0.1.2 ou 0.0.2.2): ele parte do jogo original. |
 | cmake.exe parou com um erro (1). | As linhas logo acima no registro dizem o motivo, e o `logs\build.log` tem tudo. |
 | O Windows protegeu o computador | O instalador ainda não é assinado: **Mais informações → Executar assim mesmo**. |
 
@@ -403,7 +410,8 @@ nacho-recomp/
 ├── re/                     mapa de classes do RTTI, lista de imports, script do Ghidra
 ├── docs/                   notas de engenharia reversa
 ├── dcc_manifest.toml       configuração do codegen do jogo original (uma jump table manual)
-├── dcc_tu_manifest.toml    configuração do codegen do title update
+├── dcc_tu_manifest.toml    configuração do codegen do segundo title update (0.0.2.2)
+├── dcc_tu1_manifest.toml   configuração do codegen do primeiro title update (0.0.1.2)
 ├── dev-shell.ps1           terminal de build do Windows
 └── .github/workflows/      sdk.yml: monta o SDK com os patches no GitHub e empacota num zip; release.yml:
                             empacota o launcher, o código, o SDK compilado e o Python num zip e num instalador
@@ -438,7 +446,7 @@ nacho-recomp/
 - [x] Avatares do Xbox 360 a partir do perfil do jogador
 - [x] Seletor de perfil (gamertag, XUID, avatar, saves e conquistas por perfil; importar perfis do 360)
 - [x] Editor de avatar (características, estilo, cores, tamanho do corpo, avatares novos, visuais)
-- [x] Title update e a DLC City Lights
+- [x] Os dois title updates e a DLC City Lights
 - [x] Menu do port no botão Guide do controle, no estilo do guia do Xbox 360, com a tela e os avisos de
   conquista no mesmo estilo
 - [x] Avisos de prêmio de avatar no estilo do guia

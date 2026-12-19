@@ -173,15 +173,19 @@ void OnPress(uint16_t buttons, std::function<void()> fn) {
 // The pad reads the game makes: no input to the game while one of the port's
 // screens is open, no Guide button, and an empty pad when a read fails.
 //
-//                       original      title update
-// XInputGetState        sub_823E0AE0  sub_822643E8  (user, state) -> XamInputGetState(user, 1, state)
-// XInputGetStateEx      sub_823E0AD8  sub_822643E0  (user, flags, state) -> XamInputGetState
-// XInputGetKeystroke    sub_823E0BB8  sub_822644C0  (user, reserved, keystroke)
+//                       original      title update 1  title update 2
+// XInputGetState        sub_823E0AE0  sub_82264968    sub_822643E8  (user, state) -> XamInputGetState(user, 1, state)
+// XInputGetStateEx      sub_823E0AD8  sub_82264960    sub_822643E0  (user, flags, state) -> XamInputGetState
+// XInputGetKeystroke    sub_823E0BB8  sub_82264A40    sub_822644C0  (user, reserved, keystroke)
 
-#if DCC_TITLE_UPDATE
+#if DCC_TITLE_UPDATE == 2
 #define DCC_XINPUT_GET_STATE sub_822643E8
 #define DCC_XINPUT_GET_STATE_EX sub_822643E0
 #define DCC_XINPUT_GET_KEYSTROKE sub_822644C0
+#elif DCC_TITLE_UPDATE == 1
+#define DCC_XINPUT_GET_STATE sub_82264968
+#define DCC_XINPUT_GET_STATE_EX sub_82264960
+#define DCC_XINPUT_GET_KEYSTROKE sub_82264A40
 #else
 #define DCC_XINPUT_GET_STATE sub_823E0AE0
 #define DCC_XINPUT_GET_STATE_EX sub_823E0AD8

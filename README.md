@@ -59,9 +59,9 @@ maintainer before it goes in.
   guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the gamer picture, the avatar editor,
   video and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
   `tools/prepare_sounds.py` the guide plays the console's own sounds
-- **Achievements**: the game's 12 achievements (15 with the title update) unlock and are saved; its
+- **Achievements**: the game's 12 achievements (15 with the second title update) unlock and are saved; its
   *Achievements* button opens them in the guide (the SDK's list is on F7)
-- **Title update and DLC**: the game's title update is applied before recompiling, and the *City Lights* DLC
+- **Title updates and DLC**: either of the game's two title updates is applied before recompiling, and the *City Lights* DLC
   installs from a folder; the update's avatar awards (a Union Jack hat and a helicopter) pop up when you earn
   them and show up in the avatar editor
 - **Progress saved between races**: an improved best time is written a few seconds after the finish line, once
@@ -137,8 +137,8 @@ if you play on something close to it, tell us how it went in an
 | What | Where it is on the console | What it gives |
 |---|---|---|
 | **Doritos Crash Course** (title ID `58410A71`), needed | `Content\0000000000000000\58410A71\000D0000\` | The game |
-| Its title update (`tu00000001_00000000`) | `Content\0000000000000000\58410A71\000B0000\` | Version 1.1: the City Lights achievements, saves to a file, the avatar awards |
-| The *City Lights* DLC | `Content\0000000000000000\58410A71\00000002\` | London and Vegas (needs the title update) |
+| One of its two title updates, the second if you have it | `Content\0000000000000000\58410A71\000B0000\` | Saves to a file, the avatar awards and the City Lights DLC; the second also the DLC's three achievements |
+| The *City Lights* DLC | `Content\0000000000000000\58410A71\00000002\` | London and Vegas (needs a title update) |
 | The **system update 17559** (the USB one, `$SystemUpdate`) | Microsoft's offline system update | The avatar parts, the guide's sounds, the console's gamer pictures |
 | Your **profile** (`E000...`) | `Content\E000...\FFFE07D1\00010000\` | Your avatar, gamer picture, XUID and achievements |
 
@@ -151,11 +151,15 @@ was renamed works too.
 | What | File |
 |---|---|
 | The game | `58410A71\000D0000\AC156E0F6A8E78FA306375D57C1210050E46DE4E58` |
-| The title update | `58410A71\000B0000\tu00000001_00000000` |
+| The second title update (version 0.0.2.2) | `58410A71\000B0000\tu00000001_00000000` |
+| The first title update (version 0.0.1.2) | `58410A71\000B0000\tu00000002_00000000` |
 | The City Lights DLC | `58410A71\00000002\5C5E4648EC4191422AD927380710447E3968017158` |
 | The system update: sounds and gamer pictures | `$SystemUpdate\su20076000_00000000` |
 | The system update: avatar parts | `$SystemUpdate\FFFE07DF00000002` |
 | Your profile | `FFFE07D1\00010000\E000...`, named after your profile's XUID |
+
+The title updates' names go the other way from their order: `tu00000002` is the first one. With both, the launcher
+applies the second, whatever the names; it reads the version each one brings the game to.
 
 **Region:** the port was made from the World release, and its XEX is marked for every region (`0xFFFFFFFF`). A copy
 from a console of any region should work, and nothing in the port checks the region.
@@ -292,10 +296,11 @@ pictures the game gave in `gamerpics.txt`.
 
 #### 6. Title update and the City Lights DLC (optional)
 
-The *City Lights* DLC (London and Vegas courses) needs the game's title update, which also brings its three
-achievements. A console applies the update each time the game loads; a recompiled game needs it before codegen,
-so it's applied to `default.xex` once. Take the update package from the console's hard drive
-(`Content\0000000000000000\58410A71\000B0000\tu00000001_00000000`) and run:
+The *City Lights* DLC (London and Vegas courses) needs a title update. The game had two: the first (version
+0.0.1.2, the package `tu00000002_00000000`) and the second (0.0.2.2, `tu00000001_00000000`), which also brings the
+DLC's three achievements. Use the second if you have it. A console applies the update each time the game loads; a
+recompiled game needs it before codegen, so it's applied to `default.xex` once. Take the update package from the
+console's hard drive (`Content\0000000000000000\58410A71\000B0000\`) and run:
 
 ```powershell
 python tools\apply_title_update.py "<path to tu00000001_00000000>"
@@ -305,8 +310,9 @@ cmake --build --preset win-amd64-release
 
 The first command patches `assets\default.xex` (the original stays as `assets\default.base.xex`) and puts the
 update's other files in `update\`, which the game mounts as `update:`. The second picks up the new achievements.
-The build notices the new version by itself: it switches to `dcc_tu_manifest.toml` and generates the code in
-`generated\tu\`, so this build takes as long as the first one. `python tools\apply_title_update.py --revert` puts
+The build notices the new version by itself: it switches to `dcc_tu_manifest.toml` (`dcc_tu1_manifest.toml` for the
+first update) and generates the code in `generated\tu\` (`generated\tu1\`), so this build takes as long as the first
+one. Applying the other update later starts again from the original, kept in `assets\default.base.xex`. `python tools\apply_title_update.py --revert` puts
 the original game back (run the achievements command again after it).
 
 For the DLC, copy its package (`Content\0000000000000000\58410A71\00000002\<long name>`) into a `dlc\` folder
@@ -359,6 +365,7 @@ When something fails, the launcher's message ends saying which log has all of it
 | PyPI did not answer: is there internet? | cryptography and PyAV come from the internet the first time they are needed. Without them the title update still applies, only slower, and the guide's sounds are skipped: run **Prepare** again once online. |
 | dcc.exe is open: close the game and try again. | Close the game, then build again. |
 | The compiler crashed even with one file at a time. | Close other programs, check that the drive has free space and build again. If it keeps happening, open an issue with `logs\build.log`. |
+| assets/default.xex is version ..., which the port doesn't know | **Prepare** again with a title update the port knows (0.0.1.2 or 0.0.2.2): it starts from the original game. |
 | cmake.exe stopped with an error (1). | The lines just above it in the log say why, and `logs\build.log` has all of it. |
 | Windows protected your PC | The installer isn't signed yet: **More info → Run anyway**. |
 
@@ -399,7 +406,8 @@ nacho-recomp/
 ├── re/                     RTTI class map, import list, Ghidra script
 ├── docs/                   reverse engineering notes (pt-BR)
 ├── dcc_manifest.toml       codegen settings for the original game (one manual jump table)
-├── dcc_tu_manifest.toml    codegen settings for the title update
+├── dcc_tu_manifest.toml    codegen settings for the second title update (0.0.2.2)
+├── dcc_tu1_manifest.toml   codegen settings for the first title update (0.0.1.2)
 ├── dev-shell.ps1           Windows build shell
 └── .github/workflows/      sdk.yml: builds the patched SDK on GitHub and packs it as a zip; release.yml: packs
                             the launcher, the source, the built SDK and Python as a zip and an installer
@@ -434,7 +442,7 @@ nacho-recomp/
 - [x] Xbox 360 avatars from the player's profile
 - [x] Profile selector (gamertag, XUID, avatar, saves and achievements per profile; import Xbox 360 profiles)
 - [x] Avatar editor (features, style, colours, body size, new avatars, outfits)
-- [x] Title update and the City Lights DLC
+- [x] Both title updates and the City Lights DLC
 - [x] Port menu on the controller's Guide button, styled after the Xbox 360 guide, with the achievement
   screen and pop-ups to match
 - [x] Avatar award pop-ups in the guide's style

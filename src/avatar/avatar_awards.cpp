@@ -283,11 +283,26 @@ void Grant(uint32_t number) {
 }  // namespace dcc::avatar_awards
 
 #if DCC_TITLE_UPDATE
+// The functions by title update: the second (0.0.2.2) and the first (0.0.1.2), whose code is the
+// second's a little further back. Both give the same two items.
+#if DCC_TITLE_UPDATE == 2
+#define DCC_PLAYER_UPDATE sub_8297C668
+#define DCC_AWARD_AVATAR_ASSETS sub_82263E10
+#else
+#define DCC_PLAYER_UPDATE sub_8297C4A0
+#define DCC_AWARD_AVATAR_ASSETS sub_82264390
+#endif
+// The generated names are pasted into other names, so the version's name is expanded first.
+#define DCC_IMP(name) DCC_IMP_(name)
+#define DCC_IMP_(name) __imp__##name
+#define DCC_HOOK_RAW(name) REX_HOOK_RAW(name)
+
 namespace {
 
-// What the race results check (0x829D2FAC in sub_829D2880): a best time on the last Las Vegas
-// level (104) gives the helicopter, one on the last London level (109) the hat. The descriptions
-// in the game's title data are "Finish Las Vegas levels" and "Finish London levels".
+// What the race results check (0x829D2FAC in the second title update's sub_829D2880): a best time
+// on the last Las Vegas level (104) gives the helicopter, one on the last London level (109) the
+// hat. The descriptions in the game's title data are "Finish Las Vegas levels" and "Finish London
+// levels".
 struct LevelAward {
   u32 level;
   u32 award;
@@ -308,9 +323,9 @@ bool HasBestTime(PPCContext& ctx, u8* base, u32 player, u32 level) {
 // only at the end of a race, under conditions that weren't all read, and not for a level finished
 // before the title update or before this port kept the items. The same check on player 1's
 // progress, about once a second, gives them whenever the best time is there.
-REX_HOOK_RAW(sub_8297C668) {
+DCC_HOOK_RAW(DCC_PLAYER_UPDATE) {
   const u32 player = ctx.r3.u32;
-  __imp__sub_8297C668(ctx, base);
+  DCC_IMP(DCC_PLAYER_UPDATE)(ctx, base);
   const u32 players = REX_LOAD_U32(0x82C047A0);
   if (!players || REX_LOAD_U32(players) != player) {
     return;
@@ -331,7 +346,7 @@ REX_HOOK_RAW(sub_8297C668) {
 // XUserAwardAvatarAssets (the title's copy, which sends XGI message 0xB0071): count, then
 // XUSER_AVATARASSET entries {user index, award number}, then the overlapped. ReXGlue answers the
 // message without doing anything, so the award is kept here first. The profiles are player 1's.
-REX_HOOK_RAW(sub_82263E10) {
+DCC_HOOK_RAW(DCC_AWARD_AVATAR_ASSETS) {
   const u32 count = ctx.r3.u32;
   const u32 assets = ctx.r4.u32;
   for (u32 i = 0; assets && i < count && i < 16; ++i) {
@@ -341,6 +356,6 @@ REX_HOOK_RAW(sub_82263E10) {
       dcc::avatar_awards::Grant(award);
     }
   }
-  __imp__sub_82263E10(ctx, base);
+  DCC_IMP(DCC_AWARD_AVATAR_ASSETS)(ctx, base);
 }
 #endif

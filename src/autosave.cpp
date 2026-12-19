@@ -29,7 +29,9 @@
 #include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
-#if DCC_TITLE_UPDATE
+// The functions by version: the second title update (0.0.2.2), the first (0.0.1.2), the original.
+// The first title update has the second's layout, its functions a little further back.
+#if DCC_TITLE_UPDATE == 2
 // GAMEXA vf 0xA8 → records the results of a local race, every frame.
 #define DCC_RACE_RESULTS sub_829D2880
 // NETMANXA vf 0xCC → records the results of a race run through the network manager.
@@ -43,6 +45,14 @@
 #define DCC_PROFILE_TICK sub_8297D6E8
 // Writes one player's progress (what WritePendingProfiles calls for each player).
 #define DCC_WRITE_PROGRESS sub_8297BE00
+#elif DCC_TITLE_UPDATE == 1
+#define DCC_RACE_RESULTS sub_829D24A0
+#define DCC_NET_RACE_RESULTS sub_82986E80
+#define DCC_SET_NEXT_LEVEL sub_829DAE28
+#define DCC_SET_REPLAY sub_829DADC8
+#define DCC_SET_TRACK sub_829DCA90
+#define DCC_PROFILE_TICK sub_8297D520
+#define DCC_WRITE_PROGRESS sub_8297BC38
 #else
 #define DCC_RACE_RESULTS sub_821B2518
 #define DCC_NET_RACE_RESULTS sub_8222D0F8
@@ -71,7 +81,7 @@ struct ProgressLayout {
   u32 save_state;             // State of the dcc_game_progress save (title update only), 0 when idle.
 };
 
-#if DCC_TITLE_UPDATE
+#if DCC_TITLE_UPDATE  // both title updates: the same .data and the same offsets
 constexpr ProgressLayout kLayout{0x82C047A0, 1096, 5708, {2148, 2156}, 14376};
 #else
 constexpr ProgressLayout kLayout{0x82B5CAA4, 1096, 2572, {2152, 0}, 0};

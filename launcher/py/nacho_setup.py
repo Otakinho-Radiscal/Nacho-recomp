@@ -213,7 +213,8 @@ def status(paths):
          root=paths.root,
          game=os.path.isfile(paths.xex),
          title_update=os.path.isfile(paths.base_xex),
-         achievements=os.path.isdir(paths.metadata),
+         achievements=achievements_current(paths),
+         xex_version=xex_version(paths.xex),
          dlc=installed_dlc(paths),
          avatar_parts=os.path.isfile(os.path.join(paths.avatar, 'AvatarAssetPack.toc')),
          avatar=os.path.isfile(os.path.join(paths.avatar, 'manifest.bin')),
@@ -438,6 +439,60 @@ def xex_title_id(head):
     return None
 
 
+# The versions of default.xex the port builds, and the title updates that bring
+# the game to them, the most recent first. The package names are the other way
+# round: tu00000002_00000000 is the first update and tu00000001_00000000 the second.
+KNOWN_VERSIONS = ('0.0.0.2', '0.0.1.2', '0.0.2.2')
+TITLE_UPDATES = ('0.0.2.2', '0.0.1.2')
+
+
+def version_text(v):
+    return '%d.%d.%d.%d' % (v >> 28, (v >> 24) & 0xF, (v >> 8) & 0xFFFF, v & 0xFF)
+
+
+def xex_version(path):
+    """The version in an XEX's execution info, as '0.0.2.2', or None."""
+    try:
+        head = read_head(path, 0x40)
+        if head[:4] != b'XEX2':
+            return None
+        head = read_head(path, min(be32(head, 0x08), 0x10000))
+    except OSError:
+        return None
+    for i in range(min(be32(head, 0x14), 64)):
+        key, value = be32(head, 0x18 + i * 8), be32(head, 0x1C + i * 8)
+        if key == 0x00040006 and value + 0x10 <= len(head):  # XEX_HEADER_EXECUTION_INFO
+            return version_text(be32(head, value + 4))
+    return None
+
+
+def title_update_target(path):
+    """The version a title update package brings the game to, from its patch's
+    header (default.xexp's delta descriptor), without applying it; or None."""
+    try:
+        tools = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools'))
+        if tools not in sys.path:
+            sys.path.insert(0, tools)  # this script is in launcher/py/ of the port's folder
+        from stfs_extract import STFS
+        pkg = STFS(path)
+        entry = next((e for e in pkg.file_table() if not e['dir'] and e['name'].lower() == 'default.xexp'),
+                     None)
+        if entry is None:
+            return None
+        with tempfile.TemporaryDirectory() as scratch:
+            out = os.path.join(scratch, 'default.xexp')
+            pkg.extract_file(entry, out)
+            head = read_head(out, 0x40)
+            head = read_head(out, min(be32(head, 0x08), 0x10000))
+    except Exception:  # a package it can't read: no version, so it isn't used
+        return None
+    for i in range(min(be32(head, 0x14), 64)):
+        key, value = be32(head, 0x18 + i * 8), be32(head, 0x1C + i * 8)
+        if key == 0x000005FF and value + 12 <= len(head):  # XEX_HEADER_DELTA_PATCH_DESCRIPTOR
+            return version_text(be32(head, value + 4))  # target version; the source is at +8
+    return None
+
+
 def identify(path):
     """What a file is, as a dict, or None when it isn't anything the port uses."""
     name = os.path.basename(path)
@@ -466,6 +521,7 @@ def identify(path):
         item['kind'] = 'game'
     elif title_id == TITLE_ID and content == CONTENT_INSTALLER:
         item['kind'] = 'title_update'
+        item['version'] = title_update_target(path)  # the version it brings the game to
     elif title_id == TITLE_ID and content == CONTENT_MARKETPLACE:
         item['kind'] = 'dlc'
     else:
@@ -581,6 +637,16 @@ def rexglue(paths):
     return exe if os.path.isfile(exe) else None
 
 
+def achievements_current(paths):
+    """Whether assets/metadata/achievements.toml is there and read from the
+    default.xex there now (the second title update has three more than the first)."""
+    toml = os.path.join(paths.metadata, 'achievements.toml')
+    try:
+        return os.path.getmtime(toml) >= os.path.getmtime(paths.xex)
+    except OSError:
+        return os.path.isfile(toml)
+
+
 def make_achievements(paths):
     """The achievements' names and pictures for the game's screen
     (assets/metadata), from default.xex. False without the SDK."""
@@ -637,16 +703,49 @@ def prepare_game(paths, item, out):
     out.did(what, tr('extracted to assets/', 'extraído em assets/'))
 
 
+def pick_title_update(updates):
+    """Of the title updates found, the one to apply: the most recent the port
+    knows. None when it knows none of them."""
+    for version in TITLE_UPDATES:
+        for item in updates:
+            if item.get('version') == version:
+                return item
+    return None
+
+
 def prepare_title_update(paths, item, out):
+    """Applies |item| to the original default.xex. Another update applied
+    before (one the port doesn't know, or the first when the second is here)
+    is replaced: apply_title_update.py patches default.base.xex, the original."""
     what = tr('The title update', 'O title update')
-    if os.path.isfile(paths.base_xex):
-        return out.skipped(what, tr('already applied', 'já aplicado'))
     if not os.path.isfile(paths.xex):
         return out.skipped(what, tr('the game is needed first', 'precisa do jogo antes'))
+    target = item['version']
+    current = xex_version(paths.xex) if os.path.isfile(paths.base_xex) else None
+    if current == target:
+        return out.skipped(what, tr('already applied (version %s)', 'já aplicado (versão %s)') % target)
+    if current in TITLE_UPDATES and TITLE_UPDATES.index(current) < TITLE_UPDATES.index(target):
+        return out.skipped(what, tr('a more recent one is already applied (version %s)',
+                                    'um mais recente já está aplicado (versão %s)') % current)
     add_cryptography(paths)
     run_tool(paths, 'apply_title_update.py', item['path'], '--xex', paths.xex,
              '--update-dir', paths.update)
-    out.did(what, tr('applied to default.xex', 'aplicado no default.xex'))
+    out.did(what, tr('applied: the game is now version %s', 'aplicado: o jogo agora é a versão %s') % target)
+
+
+def skip_title_updates(paths, updates, out):
+    """Title updates the port doesn't know: none is applied, and one applied
+    before that it doesn't know either is taken off (the original comes back)."""
+    what = tr('The title update', 'O title update')
+    versions = ', '.join(sorted({item.get('version') or '?' for item in updates}))
+    current = xex_version(paths.xex)
+    if os.path.isfile(paths.base_xex) and current not in KNOWN_VERSIONS:
+        run_tool(paths, 'apply_title_update.py', '--revert', '--xex', paths.xex,
+                 '--update-dir', paths.update)
+    out.skipped(what, tr('version %s, which the port doesn\'t know yet (it knows %s); the game works '
+                         'without it' % (versions, ' and '.join(TITLE_UPDATES[::-1])),
+                         'versão %s, que o port ainda não conhece (ele conhece %s); o jogo funciona '
+                         'sem ele' % (versions, ' e '.join(TITLE_UPDATES[::-1]))))
 
 
 def prepare_dlc(paths, item, out):
@@ -857,9 +956,19 @@ def cmd_prepare(paths, args):
         raise SetupError(tr('%s does not exist', '%s não existe') % target)
     step('look', tr('Looking for packages', 'Procurando os pacotes'))
     found = {}
+    updates = []  # every title update: there are two, and the port takes the most recent it knows
     for item in search(target):
-        found.setdefault('game' if item['kind'] == 'xex' else item['kind'], item)
-    if not found:
+        if item['kind'] == 'title_update':
+            updates.append(item)
+        else:
+            found.setdefault('game' if item['kind'] == 'xex' else item['kind'], item)
+    if updates:
+        found['title_update'] = pick_title_update(updates)
+        if len(updates) > 1 and found['title_update']:
+            log(tr('%d title updates: applying %s, the most recent the port knows',
+                   '%d title updates: aplicando o %s, o mais recente que o port conhece')
+                % (len(updates), found['title_update']['version']))
+    if not found and not updates:
         raise SetupError(tr('Nothing the port uses is in %s', 'Nada que o port usa está em %s') % target)
 
     out = Outcome()
@@ -867,10 +976,13 @@ def cmd_prepare(paths, args):
     if 'game' in found:
         steps.append(('game', tr('Extracting the game', 'Extraindo o jogo'),
                       lambda: prepare_game(paths, found['game'], out)))
-    if 'title_update' in found:
+    if found.get('title_update'):
         steps.append(('title_update', tr('Applying the title update (a few minutes)',
                                          'Aplicando o title update (alguns minutos)'),
                       lambda: prepare_title_update(paths, found['title_update'], out)))
+    elif updates:
+        steps.append(('title_update', tr('Looking at the title updates', 'Olhando os title updates'),
+                      lambda: skip_title_updates(paths, updates, out)))
     if 'dlc' in found:
         steps.append(('dlc', tr('Copying City Lights', 'Copiando a City Lights'),
                       lambda: prepare_dlc(paths, found['dlc'], out)))
@@ -895,7 +1007,7 @@ def cmd_prepare(paths, args):
     step('awards', tr('Taking out the avatar awards', 'Tirando os prêmios de avatar'))
     prepare_awards(paths, out)
     xex_after = os.path.getmtime(paths.xex) if os.path.isfile(paths.xex) else None
-    if xex_after and (xex_after != xex_before or not os.path.isdir(paths.metadata)):
+    if xex_after and (xex_after != xex_before or not achievements_current(paths)):
         step('achievements', tr('Reading the achievements', 'Lendo as conquistas'))
         what = tr('The achievements', 'As conquistas')
         if make_achievements(paths):
@@ -1068,11 +1180,18 @@ def cmd_build(paths, args):
     tools = toolchain()
     if not tools['ok']:
         raise SetupError(tr('Missing: %s', 'Falta: %s') % '; '.join(tools['missing']))
+    version = xex_version(paths.xex)
+    if version and version not in KNOWN_VERSIONS:
+        raise SetupError(tr('assets/default.xex is version %s, which the port doesn\'t know (it knows %s). '
+                            'Prepare again with a title update it knows: it starts from the original.',
+                            'O assets/default.xex é a versão %s, que o port não conhece (ele conhece %s). '
+                            'Prepare de novo com um title update que ele conhece: ele parte do original.')
+                         % (version, ', '.join(KNOWN_VERSIONS)))
     fix_future_times(paths)
     step('environment', tr('Entering Visual Studio\'s environment', 'Entrando no ambiente do Visual Studio')
          if WINDOWS else tr('Getting the environment ready', 'Preparando o ambiente'))
     env = build_environment()
-    if not os.path.isdir(paths.metadata):
+    if not achievements_current(paths):
         step('achievements', tr('Reading the achievements', 'Lendo as conquistas'))
         make_achievements(paths)
     # CMake and Ninja by the full path of their own .exe: Visual Studio's when

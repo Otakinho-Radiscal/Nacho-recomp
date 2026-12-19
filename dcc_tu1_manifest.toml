@@ -1,0 +1,32 @@
+# Doritos Crash Course with the first title update (0.0.1.2, the package
+# tu00000002_00000000), for an assets/default.xex patched by
+# tools/apply_title_update.py. CMakeLists.txt picks this manifest,
+# dcc_tu_manifest.toml (the second title update, 0.0.2.2) or dcc_manifest.toml
+# (the original game, 0.0.0.2) by the version of assets/default.xex.
+
+[project]
+name = "dcc"
+sdk_version = "0.13.0"
+game_root = "assets"
+hook_sources = ["src"]
+
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated/tu1"
+includes = []
+
+# sub_82772118: the same byte-table switch as sub_82771EA0 in the second title
+# update and sub_8285DCB0 in the original (no bounds check). The real table has
+# 16 entries; the table that follows belongs to another function, and automatic
+# detection read it too, which made labels the compiler can't find. Index 4
+# (0x42) is a tail call to sub_82772268. The function is the second title
+# update's, 0x278 further on.
+[[entrypoint.switch_tables]]
+address = 0x8277215C
+register = 11
+labels = [
+  0x82772190, 0x82772190, 0x82772190, 0x82772190,
+  0x82772268, 0x82772190, 0x82772190, 0x82772190,
+  0x82772190, 0x82772160, 0x82772190, 0x82772190,
+  0x82772160, 0x82772160, 0x82772160, 0x82772160,
+]

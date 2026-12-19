@@ -1,7 +1,8 @@
-# Doritos Crash Course with the title update (0.0.2.2), for an
-# assets/default.xex patched by tools/apply_title_update.py. CMakeLists.txt
-# picks this manifest or dcc_manifest.toml (the original game, 0.0.0.2) by the
-# version of assets/default.xex.
+# Doritos Crash Course with the second title update (0.0.2.2, the package
+# tu00000001_00000000), for an assets/default.xex patched by
+# tools/apply_title_update.py. CMakeLists.txt picks this manifest,
+# dcc_tu1_manifest.toml (the first title update, 0.0.1.2) or dcc_manifest.toml
+# (the original game, 0.0.0.2) by the version of assets/default.xex.
 
 [project]
 name = "dcc"

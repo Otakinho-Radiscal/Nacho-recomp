@@ -150,10 +150,11 @@ const char* App::T(const char* en) const {
        "console. Needed.",
        "O pacote Xbox Live Arcade do jogo, de Content\\0000000000000000\\58410A71\\000D0000 no seu console. "
        "Necessário."},
-      {"Version 1.1: the City Lights achievements and the avatar awards. Its package is in "
-       "Content\\0000000000000000\\58410A71\\000B0000.",
-       "A versão 1.1: as conquistas da City Lights e os prêmios de avatar. O pacote fica em "
-       "Content\\0000000000000000\\58410A71\\000B0000."},
+      {"There are two: the second (0.0.2.2) adds the City Lights achievements, both the avatar awards. "
+       "The launcher takes the most recent. They are in Content\\0000000000000000\\58410A71\\000B0000.",
+       "São dois: o segundo (0.0.2.2) traz as conquistas da City Lights, os dois os prêmios de avatar. "
+       "O launcher usa o mais recente. Eles ficam em Content\\0000000000000000\\58410A71\\000B0000."},
+      {"Applied: %s", "Aplicado: %s"},
       {"London and Vegas, from Content\\0000000000000000\\58410A71\\00000002. Needs the title update.",
        "Londres e Vegas, de Content\\0000000000000000\\58410A71\\00000002. Precisa do title update."},
       {"The avatar parts come from the system update 17559 (the USB one, $SystemUpdate), and your avatar "
@@ -324,9 +325,15 @@ void App::Build() {
                          T("The game's Xbox Live Arcade package, from Content\\0000000000000000\\58410A71\\000D0000 on your "
                            "console. Needed."), Do::kNothing,
                          Pictogram::kDisc, Look::kStatus, state(game, true)});
-  files.tiles.push_back({T("Title update"), said(ready("title_update"), T("Applied"), T("Not there")),
-                         T("Version 1.1: the City Lights achievements and the avatar awards. Its package is in "
-                           "Content\\0000000000000000\\58410A71\\000B0000."), Do::kNothing,
+  // Which one: the version default.xex is now.
+  const std::string& version = status_["xex_version"].text();
+  char applied[64];
+  std::snprintf(applied, sizeof(applied), T("Applied: %s"), version.c_str());
+  files.tiles.push_back({T("Title update"),
+                         said(ready("title_update"), version.empty() ? T("Applied") : applied, T("Not there")),
+                         T("There are two: the second (0.0.2.2) adds the City Lights achievements, both the avatar awards. "
+                           "The launcher takes the most recent. They are in Content\\0000000000000000\\58410A71\\000B0000."),
+                         Do::kNothing,
                          Pictogram::kRefresh, Look::kStatus, state(ready("title_update"), false)});
   files.tiles.push_back({T("City Lights DLC"), said(ready("dlc"), T("Installed"), T("Not there")),
                          T("London and Vegas, from Content\\0000000000000000\\58410A71\\00000002. Needs the title update."), Do::kNothing,

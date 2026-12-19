@@ -134,7 +134,8 @@ const char* T(const char* en) {
       {"{} of {} unlocked", "{} de {} desbloqueadas"},
       {"Port build", "Vers\xC3\xA3o do port"},
       {"Game", "Jogo"},
-      {"With the title update", "Com o title update"},
+      {"Title update 1 (0.0.1.2)", "Title update 1 (0.0.1.2)"},
+      {"Title update 2 (0.0.2.2)", "Title update 2 (0.0.2.2)"},
       {"Original release", "Vers\xC3\xA3o original"},
       {"City Lights (DLC)", "City Lights (DLC)"},
       {"Installed", "Instalado"},
@@ -777,7 +778,9 @@ class Guide final : public rex::ui::DialogBase {
           rows.push_back(std::move(row));
         };
         info("nacho-recomp", std::format("{} {}", T("Port build"), __DATE__));
-        info(T("Game"), DCC_TITLE_UPDATE ? T("With the title update") : T("Original release"));
+        info(T("Game"), DCC_TITLE_UPDATE == 2   ? T("Title update 2 (0.0.2.2)")
+                        : DCC_TITLE_UPDATE == 1 ? T("Title update 1 (0.0.1.2)")
+                                                : T("Original release"));
         bool dlc = false;
         if (g.title) {
           for (const auto& p : g.title->GetContentManager().ListInstalledPackages()) {

@@ -731,7 +731,7 @@ def main():
             with open(out, 'wb') as f:
                 f.write(data)
             print(f'{a.update_dir}/{name} ({len(data)} bytes)')
-    print('next: refresh the achievements (the update adds three) and build again:')
+    print('next: refresh the achievements and build again:')
     print('  rexglue init achievements assets/default.xex assets/metadata')
     print('  cmake --build --preset <preset>-release')
 
