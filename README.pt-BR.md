@@ -59,7 +59,7 @@ pelo mantenedor antes de entrar.
   quando você ganha
 - **O guia**: o botão **Guide** do controle (ou **F1**) abre um menu do port no estilo do guia do Xbox 360,
   com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, a imagem do jogador, o editor de avatar,
-  configurações de vídeo e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
+  configurações de vídeo, controles e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
   o `tools/prepare_sounds.py` o guia toca os sons do próprio console
 - **Conquistas**: as 12 conquistas do jogo (15 com o segundo update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
@@ -69,7 +69,8 @@ pelo mantenedor antes de entrar.
 - **Progresso salvo entre as corridas**: um tempo melhor é gravado alguns segundos depois da linha de chegada,
   quando acaba a comemoração, ou antes se você sair do resultado, então fechar o jogo não perde mais as corridas
   desde a última volta ao menu principal
-- **Controles**: Xbox e PS4 via SDL3
+- **Controles**: Xbox e PS4 via SDL3, e o teclado como controle do jogador 1 (WASD ou as setas, Espaço pula,
+  Shift corre), com cada tecla trocada no guia
 - Renderização em **Direct3D 12 e Vulkan**, com escala de resolução
 - **Kit de engenharia reversa**: extratores de STFS, XEX e `data.pak`, mapa RTTI com 632 classes da engine e
   script para o Ghidra
@@ -229,7 +230,9 @@ build do SDK começa do zero.
 
 O primeiro patch faz o jogo ver a gamertag e o XUID do perfil escolhido (o ReXGlue tem um perfil "User" fixo).
 O segundo conserta o save com o update: o ReXGlue lia o nome do save depois que o jogo já tinha reaproveitado a
-memória onde ele estava.
+memória onde ele estava. O terceiro deixa o teclado como controle aceitar Shift, Ctrl e Alt sozinhos como teclas,
+e impede que um deles segurado trave as outras teclas (correr no Shift enquanto pula no Espaço). Depois de puxar um
+patch novo, rode o `.\tools\build_sdk.ps1` de novo: ele aplica só os novos.
 
 #### 3. Extraia o jogo
 
@@ -301,6 +304,12 @@ embaixo de cada opção, uma linha diz o que ela faz. **Configurações** tem o 
 Elas ficam no `dcc.toml`, na pasta do port; se o jogo parar de abrir depois de uma mudança, o **Sistema →
 Restaurar ajustes** do launcher volta tudo para o padrão (as antigas ficam no `dcc.previous.toml`).
 
+**Teclado.** O teclado joga como o controle do jogador 1, junto com qualquer controle: WASD ou as setas andam
+(para baixo agacha), Espaço pula, Shift corre, Esc pausa, Enter confirma e Backspace volta. A lâmina
+**Controles** do guia mostra as teclas de cada botão do controle e troca uma por uma: A num botão, e depois a
+tecla nova, que sai de qualquer outro botão que a tinha (um botão do mouse também serve, embora o jogo em si não
+use o mouse). **Restaurar teclas** volta as teclas do port, e *Teclado como controle* desliga.
+
 *Imagem do jogador*, no guia, escolhe o que o perfil mostra em cima do guia e na tela "Quem vai jogar?": o avatar,
 uma das 13 imagens que vinham em todo Xbox 360, ou uma das duas que o jogo dá (bloqueadas até você ganhar). As
 imagens do console vêm da mesma atualização de sistema:
@@ -355,7 +364,8 @@ out\build\win-amd64\Release\dcc.exe --title.game_root=assets
 Opções úteis: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolution_scale_y=2`,
 `--log.level=debug`.
 
-As conquistas desbloqueadas ficam salvas em `user\achievements\58410A71.toml`, ao lado do `dcc.exe`.
+Rode da pasta do port, como acima: o jogo acha o `assets\`, o `profiles\` e o `avatar\` a partir dela. As
+conquistas desbloqueadas de cada perfil ficam salvas em `user\achievements\<XUID>\58410A71.toml`, na pasta do port.
 
 ## Problemas e registros
 
@@ -478,6 +488,7 @@ nacho-recomp/
 - [x] Imagens do jogador: as do console e as do jogo, escolhidas no guia e mostradas em "Quem vai jogar?"
 - [x] Um launcher que prepara os arquivos do jogo, compila o port e abre o jogo, no estilo da dashboard de 2008,
   com os avatares em 3D; distribuído como instalador e zip, com um SDK enxuto
+- [x] Teclado como controle, com cada tecla trocada no guia
 - [ ] Placar local com os melhores tempos
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)

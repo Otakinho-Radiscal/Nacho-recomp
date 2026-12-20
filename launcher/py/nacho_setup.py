@@ -30,7 +30,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 The exit code is 0 when it worked. prepare, build, awards and compiler also
 write all they say, as text, to logs/<command>.log in the port's folder.
 """
-import argparse, glob, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
+import argparse, filecmp, glob, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -1109,6 +1109,37 @@ def vc_runtime_folders(paths, env=None):
     return [f for f in folders if os.path.isfile(os.path.join(f, 'msvcp140.dll'))]
 
 
+def sync_sdk_dlls(paths):
+    """The SDK's DLLs next to dcc.exe as the SDK has them now. CMake copies
+    them only when dcc.exe links again, and a new SDK (an update of the port)
+    can change a DLL without changing dcc.exe: the game would load the old one."""
+    if not WINDOWS:
+        return
+    sdk_bin = os.path.join(paths.sdk, 'bin')
+    updated = []
+    try:
+        names = [n for n in os.listdir(sdk_bin) if n.lower().endswith('.dll') and not VC_RUNTIME.match(n)]
+    except OSError:
+        return
+    for name in names:
+        src, dst = os.path.join(sdk_bin, name), os.path.join(paths.exe_dir, name)
+        if not os.path.isfile(dst):
+            continue  # one dcc.exe doesn't use
+        try:
+            if os.path.getsize(src) == os.path.getsize(dst) and filecmp.cmp(src, dst, shallow=False):
+                continue
+            shutil.copy2(src, dst)
+            updated.append(name)
+        except OSError as e:
+            raise GameOpen(tr('%s could not be updated next to dcc.exe (%s): is the game open? Close it and '
+                              'build again.',
+                              'Não deu para atualizar o %s junto do dcc.exe (%s): o jogo está aberto? Feche e '
+                              'compile de novo.') % (name, e.strerror or e))
+    if updated:
+        log(tr('Updated next to dcc.exe from the SDK: %s.', 'Atualizei junto do dcc.exe a partir do SDK: %s.')
+            % ', '.join(updated))
+
+
 def place_vc_runtime(paths, env):
     """The Visual C++ runtime next to dcc.exe, the newest copy at hand, as
     Microsoft allows for the files on its REDIST list. The game then doesn't
@@ -1442,6 +1473,7 @@ def cmd_build(paths, args):
     if not os.path.isfile(paths.exe):
         raise SetupError(tr('The build ended without %s.', 'A compilação terminou sem o %s.')
                          % os.path.basename(paths.exe))
+    sync_sdk_dlls(paths)
     place_vc_runtime(paths, env)
     progress(1.0)
     took = time.monotonic() - started

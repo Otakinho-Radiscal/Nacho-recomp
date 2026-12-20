@@ -90,6 +90,7 @@ set(DCC_HOST_SOURCES
     src/ui/ui_common.cpp
     src/ui/guide_look.cpp
     src/ui/game_pad.cpp
+    src/ui/keyboard.cpp
     # The guide (Guide button or F1) and its sounds
     src/guide/guide.cpp
     src/guide/guide_sounds.cpp

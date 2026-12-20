@@ -1,0 +1,86 @@
+From: nacho-recomp
+Subject: [PATCH] hid: Shift, Ctrl and Alt as keys of the keyboard pad, and held
+ modifiers don't block the other keys
+
+The keyboard pad matched a key only when the modifiers held were exactly the
+chord's, and a binding couldn't name a modifier key on its own. Shift couldn't
+run, and holding it to run kept Space from jumping.
+
+A binding now reads Shift, Control (Ctrl) and Alt on their own as keys (a
+hotkey still needs a key with them), and a chord matches while its modifiers
+are held, other modifiers held or not.
+
+diff --git a/src/base/input_source.cpp b/src/base/input_source.cpp
+index 8664221..9d6c0ae 100644
+--- a/src/base/input_source.cpp
++++ b/src/base/input_source.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <array>
+ #include <format>
++#include <utility>
+ 
+ namespace rex {
+ 
+@@ -16,6 +17,15 @@ constexpr auto kPadNames = std::to_array<std::string_view>({
+ 
+ static_assert(kPadNames.size() == static_cast<size_t>(PadInput::kCount));
+ 
++// A modifier key on its own is an input of a binding (Shift to run), though a hotkey needs a key
++// with it (ParseKeyChord).
++constexpr auto kLoneModifiers = std::to_array<std::pair<std::string_view, VirtualKey>>({
++    {"Shift", VirtualKey::kShift},
++    {"Control", VirtualKey::kControl},
++    {"Ctrl", VirtualKey::kControl},
++    {"Alt", VirtualKey::kMenu},
++});
++
+ constexpr std::string_view kLeftAxesName = "LStick";
+ constexpr std::string_view kRightAxesName = "RStick";
+ 
+@@ -41,6 +51,13 @@ std::string_view GetPadButtonName(PadInput button) {
+       return source;
+     }
+   }
++  for (const auto& [name, key] : kLoneModifiers) {
++    if (text == name) {
++      InputSource source;
++      source.code = static_cast<u16>(key);
++      return source;
++    }
++  }
+   auto chord = ParseKeyChord(text);
+   if (!chord) {
+     return Err<InputSource>(std::move(chord.error()));
+diff --git a/src/hid/keyboard_mouse_pad.cpp b/src/hid/keyboard_mouse_pad.cpp
+index bf5fa60..da4d86a 100644
+--- a/src/hid/keyboard_mouse_pad.cpp
++++ b/src/hid/keyboard_mouse_pad.cpp
+@@ -41,11 +41,17 @@ KeyModifiers HeldModifiers(const bool (&key_down)[256]) {
+   return mods;
+ }
+ 
++// A chord's modifiers are held, and other modifiers may be held too: holding Shift (bound on its
++// own, to run) doesn't keep Space from jumping.
++bool ModifiersHeld(KeyModifiers chord, KeyModifiers live) {
++  return (live & chord) == chord;
++}
++
+ bool IsBindPressed(const bool (&key_down)[256], const std::vector<KeyChord>& chords) {
+   const KeyModifiers live = HeldModifiers(key_down);
+   return std::ranges::any_of(chords, [&](const KeyChord& chord) {
+     const u16 index = static_cast<u16>(chord.key);
+-    return chord.modifiers == live && index < 256 && key_down[index];
++    return ModifiersHeld(chord.modifiers, live) && index < 256 && key_down[index];
+   });
+ }
+ 
+@@ -401,7 +407,7 @@ void KeyboardMousePad::LatchPresses(u16 key) {
+   const KeyModifiers live = HeldModifiers(key_down_);
+   for (const auto& [index, bit] : kButtonBinds) {
+     if (std::ranges::any_of(binds_[index], [&](const KeyChord& chord) {
+-          return static_cast<u16>(chord.key) == key && chord.modifiers == live;
++          return static_cast<u16>(chord.key) == key && ModifiersHeld(chord.modifiers, live);
+         })) {
+       pressed_ = static_cast<u16>(pressed_ | bit);
+     }

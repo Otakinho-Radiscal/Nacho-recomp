@@ -23,6 +23,7 @@
 #include <rex/ui/ui_system.h>
 
 #include "../avatar/avatar_profile.h"
+#include "../ui/keyboard.h"
 #include "../ui/ui_common.h"
 #include "gamer_picture.h"
 
@@ -276,6 +277,11 @@ class ProfilePickerDialog final : public rex::ui::DialogBase {
   uint16_t PadButtons() {
     // Before the game runs nothing else holds the input system, so reading
     // it from the UI thread is safe here.
+    // A key that is also the pad's button (the keyboard as a controller) is
+    // taken as a key, in PollKeys: a name typed with Space isn't the pad's A.
+    if (dcc::keyboard::InUse()) {
+      return 0;
+    }
     auto reading = input_.GetState(0);
     if (!reading) {
       return 0;

@@ -62,6 +62,7 @@
 #include "../profile/profile_store.h"
 #include "../ui/game_pad.h"
 #include "../ui/guide_look.h"
+#include "../ui/keyboard.h"
 #include "../ui/ui_common.h"
 #include "guide_sounds.h"
 
@@ -103,6 +104,34 @@ const char* T(const char* en) {
       {"Vertical sync", "Sincronia vertical"},
       {"Aspect ratio", "Propor\xC3\xA7\xC3\xA3o da tela"},
       {"Screen", "Tela"},
+      {"Controls", "Controles"},
+      {"Keyboard", "Teclado"},
+      {"Keyboard as controller", "Teclado como controle"},
+      {"Plays with the keys below; a controller still works alongside. The game doesn't use the mouse, but its buttons can be keys here.",
+       "Joga com as teclas abaixo; um controle continua funcionando junto. O jogo n\xC3\xA3o usa o mouse, mas os bot\xC3\xB5" "es dele podem virar teclas aqui."},
+      {"Reset keys", "Restaurar teclas"},
+      {"Press a key", "Aperte uma tecla"},
+      {"None", "Nenhuma"},
+      {"Buttons", "Bot\xC3\xB5" "es"},
+      {"A (jump)", "A (pular)"},
+      {"RT (run)", "RT (correr)"},
+      {"Start (pause)", "Start (pausar)"},
+      {"Left stick press", "Apertar o anal\xC3\xB3gico esquerdo"},
+      {"Right stick press", "Apertar o anal\xC3\xB3gico direito"},
+      {"Left stick", "Anal\xC3\xB3gico esquerdo"},
+      {"Right stick", "Anal\xC3\xB3gico direito"},
+      {"D-pad", "Direcional"},
+      {"Up", "Cima"},
+      {"Down", "Baixo"},
+      {"Down (crouch)", "Baixo (agachar)"},
+      {"Left", "Esquerda"},
+      {"Right", "Direita"},
+      {"Press the key, or the mouse button, for this button. Esc cancels.",
+       "Aperte a tecla, ou o bot\xC3\xA3o do mouse, para esse bot\xC3\xA3o. Esc cancela."},
+      {"A or Enter, then the new key: it takes the place of these, and leaves any other button that had it.",
+       "A ou Enter, e depois a tecla nova: ela fica no lugar destas, e sai de qualquer outro bot\xC3\xA3o que a tinha."},
+      {"Puts back the port's keys: WASD or the arrows move, Space jumps, Shift runs, Esc pauses.",
+       "Volta as teclas do port: WASD ou as setas andam, Espa\xC3\xA7o pula, Shift corre, Esc pausa."},
       {"Full screen mode", "Modo de tela cheia"},
       {"Borderless", "Sem bordas"},
       {"Exclusive", "Exclusiva"},
@@ -325,6 +354,57 @@ const std::vector<Option>& SystemOptions() {
       {"Guide sounds", {"guide.sounds", nullptr}, kOnOff},
   };
   return options;
+}
+
+const std::vector<Option>& ControlsOptions() {
+  static const std::vector<Option> options = {
+      {"Keyboard as controller", {"hid.mnk_mode", nullptr}, kOnOff,
+       "Plays with the keys below; a controller still works alongside. The game doesn't use the "
+       "mouse, but its buttons can be keys here."},
+  };
+  return options;
+}
+
+// The keys of each button of player 1's controller, in the Controls blade: a
+// row without a setting is a title. What the game does with a button is said
+// where it's known.
+struct KeyRow {
+  const char* setting;
+  const char* label;
+};
+
+const std::vector<KeyRow>& KeyRows() {
+  static const std::vector<KeyRow> rows = {
+      {nullptr, "Buttons"},
+      {"hid.keybind_a", "A (jump)"},
+      {"hid.keybind_b", "B"},
+      {"hid.keybind_x", "X"},
+      {"hid.keybind_y", "Y"},
+      {"hid.keybind_left_shoulder", "LB"},
+      {"hid.keybind_right_shoulder", "RB"},
+      {"hid.keybind_left_trigger", "LT"},
+      {"hid.keybind_right_trigger", "RT (run)"},
+      {"hid.keybind_start", "Start (pause)"},
+      {"hid.keybind_back", "Back"},
+      {"hid.keybind_lstick_press", "Left stick press"},
+      {"hid.keybind_rstick_press", "Right stick press"},
+      {nullptr, "Left stick"},
+      {"hid.keybind_lstick_up", "Up"},
+      {"hid.keybind_lstick_down", "Down (crouch)"},
+      {"hid.keybind_lstick_left", "Left"},
+      {"hid.keybind_lstick_right", "Right"},
+      {nullptr, "D-pad"},
+      {"hid.keybind_dpad_up", "Up"},
+      {"hid.keybind_dpad_down", "Down"},
+      {"hid.keybind_dpad_left", "Left"},
+      {"hid.keybind_dpad_right", "Right"},
+      {nullptr, "Right stick"},
+      {"hid.keybind_rstick_up", "Up"},
+      {"hid.keybind_rstick_down", "Down"},
+      {"hid.keybind_rstick_left", "Left"},
+      {"hid.keybind_rstick_right", "Right"},
+  };
+  return rows;
 }
 
 rex::SettingBase* FindSetting(const char* name) {
@@ -562,7 +642,7 @@ using dcc::ui::VerticalText;
 
 // --- The guide -------------------------------------------------------------------
 
-enum BladeId { kAbout, kAchievementsBlade, kHome, kVideo, kSystem, kBladeCount };
+enum BladeId { kAbout, kAchievementsBlade, kHome, kVideo, kControls, kSystem, kBladeCount };
 
 enum class Do {
   kNothing,
@@ -575,9 +655,18 @@ enum class Do {
   kQuit,
   kVideoOption,
   kSystemOption,
+  kControlsOption,
+  kKeyBinding,
+  kResetKeys,
   kAchievement,
   kAward,
 };
+
+// A row whose value left and right change.
+bool IsOption(Do action) {
+  return action == Do::kVideoOption || action == Do::kSystemOption ||
+         action == Do::kControlsOption;
+}
 
 // The little white pictures at the right of a row, as the guide had for its
 // friends, messages and the disc tray.
@@ -753,6 +842,8 @@ class Guide final : public rex::ui::DialogBase {
     blades_[kAchievementsBlade].title = T("Achievements");
     blades_[kHome].title = gamertag_;
     blades_[kVideo].title = T("Video");
+    blades_[kControls].title = T("Controls");
+    capture_ = -1;
     blades_[kSystem].title = T("Settings");
     for (int i = 0; i < kBladeCount; ++i) {
       Refresh(i);
@@ -868,6 +959,48 @@ class Guide final : public rex::ui::DialogBase {
         }
         break;
       }
+      case kControls: {
+        const auto& options = ControlsOptions();
+        rows.push_back({T("Keyboard"), "", Do::kNothing, -1, true});
+        for (size_t i = 0; i < options.size(); ++i) {
+          std::string raw;
+          const int choice = CurrentChoice(options[i], &raw);
+          Row row;
+          row.label = T(options[i].label);
+          row.value = choice >= 0 ? T(options[i].choices[size_t(choice)].text) : raw;
+          row.action = Do::kControlsOption;
+          row.index = int(i);
+          rows.push_back(std::move(row));
+        }
+        Row reset;
+        reset.label = T("Reset keys");
+        reset.action = Do::kResetKeys;
+        reset.pictogram = Pictogram::kRefresh;
+        rows.push_back(std::move(reset));
+        const auto& keys = KeyRows();
+        for (size_t i = 0; i < keys.size(); ++i) {
+          Row row;
+          row.label = T(keys[i].label);
+          if (!keys[i].setting) {
+            row.header = true;
+            rows.push_back(std::move(row));
+            continue;
+          }
+          rex::SettingBase* setting = FindSetting(keys[i].setting);
+          if (!setting) {
+            continue;
+          }
+          row.value = capture_ == int(i) ? T("Press a key")
+                                         : dcc::keyboard::Shown(setting->GetText(), portuguese);
+          if (row.value.empty()) {
+            row.value = T("None");
+          }
+          row.action = Do::kKeyBinding;
+          row.index = int(i);
+          rows.push_back(std::move(row));
+        }
+        break;
+      }
       case kAbout: {
         Shared& g = G();
         auto info = [&](std::string label, std::string value) {
@@ -943,13 +1076,48 @@ class Guide final : public rex::ui::DialogBase {
       const float step = dt / 0.18f;
       slide_ = slide_ > 0 ? std::max(0.0f, slide_ - step) : std::min(0.0f, slide_ + step);
     }
+    if (capture_ >= 0) {
+      PollCapture(now);
+      return;
+    }
     PollPad(now);
     PollKeys();
     PollMouse(io);
   }
 
+  // A key row waiting for its new key: the next key or mouse button, Esc or
+  // the controller's B to leave it as it was.
+  void PollCapture(double now) {
+    const uint16_t buttons = dcc::pad::Read().buttons;
+    const uint16_t pressed = buttons & ~pad_buttons_;
+    pad_buttons_ = buttons;
+    if (now - capture_at_ < 0.15) {
+      return;  // the press that chose the row
+    }
+    const KeyRow& row = KeyRows()[size_t(capture_)];
+    std::string key;
+    bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                  (!dcc::keyboard::InUse() && (pressed & rex::hid::kPadB));
+    if (!cancel) {
+      key = dcc::keyboard::Pressed();
+      if (key.empty()) {
+        return;
+      }
+    }
+    capture_ = -1;
+    key_pressed_at_ = now;  // the key isn't also the pad's A or B
+    if (!cancel && dcc::keyboard::Assign(row.setting, key)) {
+      Play(Sound::kSelect);
+    } else {
+      Play(Sound::kBack);
+    }
+    Refresh(kControls);
+  }
+
   void PollPad(double now) {
-    const dcc::pad::State pad = dcc::pad::Read();
+    // A key that is also the pad's button (the keyboard as a controller) is
+    // taken as a key, in PollKeys.
+    const dcc::pad::State pad = dcc::keyboard::InUse() ? dcc::pad::State{} : dcc::pad::Read();
     uint16_t buttons = pad.buttons;
     constexpr int16_t kDeadZone = 16000;
     if (pad.thumb_ly > kDeadZone) buttons |= rex::hid::kPadDPadUp;
@@ -1202,7 +1370,37 @@ class Guide final : public rex::ui::DialogBase {
     if (row.action == Do::kSystemOption) {
       return &SystemOptions()[size_t(row.index)];
     }
+    if (row.action == Do::kControlsOption) {
+      return &ControlsOptions()[size_t(row.index)];
+    }
     return nullptr;
+  }
+
+  // What the focused row does, under the buttons, through T.
+  const char* FocusedHelp() const {
+    if (detail_ >= 0 || picker_) {
+      return nullptr;
+    }
+    if (capture_ >= 0) {
+      return "Press the key, or the mouse button, for this button. Esc cancels.";
+    }
+    if (const Option* option = FocusedOption()) {
+      return option->help;
+    }
+    const Blade& blade = blades_[blade_];
+    if (blade.rows.empty()) {
+      return nullptr;
+    }
+    switch (blade.rows[size_t(blade.focus)].action) {
+      case Do::kKeyBinding:
+        return "A or Enter, then the new key: it takes the place of these, and leaves any other "
+               "button that had it.";
+      case Do::kResetKeys:
+        return "Puts back the port's keys: WASD or the arrows move, Space jumps, Shift runs, Esc "
+               "pauses.";
+      default:
+        return nullptr;
+    }
   }
 
   // True when the focused row is an option (changed or not).
@@ -1312,7 +1510,19 @@ class Guide final : public rex::ui::DialogBase {
         break;
       case Do::kVideoOption:
       case Do::kSystemOption:
+      case Do::kControlsOption:
         ChangeOption(1);
+        break;
+      case Do::kKeyBinding:
+        capture_ = blade.rows[size_t(blade.focus)].index;
+        capture_at_ = Now();
+        Play(Sound::kSelect);
+        Refresh(kControls);
+        break;
+      case Do::kResetKeys:
+        dcc::keyboard::ResetAll();
+        Play(Sound::kSelect);
+        Refresh(kControls);
         break;
       case Do::kAchievement:
       case Do::kAward:
@@ -1662,7 +1872,7 @@ class Guide final : public rex::ui::DialogBase {
         if (row.header) {
           vc = C(170, 182, 196);
         }
-        if (row.action == Do::kVideoOption || row.action == Do::kSystemOption) {
+        if (IsOption(row.action)) {
           // Arrows around a value that left and right change.
           const float right = b.x - S(28);
           const float left = right - vs.x;
@@ -1991,15 +2201,15 @@ class Guide final : public rex::ui::DialogBase {
       hint('Y', T("Quit game"));
     }
     // What the focused option does, under the buttons.
-    const Option* option = detail_ < 0 && !picker_ ? FocusedOption() : nullptr;
-    if (option && option->help) {
+    if (const char* help = FocusedHelp()) {
       const float size = S(18);
       const float wrap = p1_.x - p0_.x - S(28);
       const ImVec2 at = {p0_.x + S(14), y + S(22)};
       ImFont* font = fonts_.Get(false);
-      dl->AddText(font, size, {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.7f), T(option->help),
+      dl->AddText(font, size, {at.x + S(1), at.y + S(1)}, C(0, 0, 0, 0.7f), T(help), nullptr,
+                  wrap);
+      dl->AddText(font, size, at, capture_ >= 0 ? C(240, 250, 230) : C(206, 212, 220), T(help),
                   nullptr, wrap);
-      dl->AddText(font, size, at, C(206, 212, 220), T(option->help), nullptr, wrap);
     }
   }
 
@@ -2056,6 +2266,8 @@ class Guide final : public rex::ui::DialogBase {
   std::array<ImVec4, 2> confirm_rects_{};
   std::vector<std::pair<int, ImVec4>> card_rects_;
   std::vector<std::pair<int, ImVec4>> row_rects_;
+  int capture_ = -1;  // the key row (KeyRows) waiting for a key, -1 for none
+  double capture_at_ = 0.0;
   std::function<void()> after_close_;
 
   int blade_ = kHome;

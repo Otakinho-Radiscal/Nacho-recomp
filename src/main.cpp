@@ -28,6 +28,7 @@
 #include "guide/guide.h"
 #include "profile/profile_picker.h"
 #include "profile/profile_store.h"
+#include "ui/keyboard.h"
 #include "ui/game_pad.h"
 #include "xam/xam_ui_exports.h"
 
@@ -277,6 +278,8 @@ class DccApp : public rex::app::TitleApp {
     Default("ui.video_mode_height", "720");
     // The game's logs (logs/dcc_NNN.log) keep the newest 20 MB of old runs.
     Default("log.folder_budget", "20971520");
+    // The keyboard plays as player 1's controller (WASD, Space, Shift, Esc).
+    dcc::keyboard::UseDefaults();
     return rex::Ok();
   }
 

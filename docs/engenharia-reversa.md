@@ -426,3 +426,24 @@ Os nomes dos pacotes vão ao contrário da ordem:
   `user/` e o `dcc.toml` de uma versão anterior (se o `user/` não sair do lugar, o jogo continua usando o antigo)
   e muda o `app.root` para ela. Os logs do jogo vão para `logs/`, junto dos do launcher, com
   `log.folder_budget` de 20 MB (o SDK só apaga os `dcc_*.log`).
+
+## Teclado (2026-12-20)
+
+- O SDK já tem o teclado como controle (`hid.mnk_mode`, desligado por padrão), com uma configuração por botão
+  (`hid.keybind_a`, `hid.keybind_lstick_up` etc., listas de teclas separadas por vírgula) e o jogador 1
+  recebendo o teclado junto do primeiro controle de verdade (`AssignUsers`: os dispositivos sintéticos vão para o
+  usuário 0). O que faltava para um jogo de plataforma: o SDK só aceitava uma tecla quando os modificadores
+  segurados eram exatamente os do atalho, e recusava Shift, Ctrl ou Alt sozinhos. Correr no Shift não dava, e
+  segurar Shift travava o Espaço. O patch 0003 do SDK aceita os três sozinhos numa ligação de teclas (um atalho
+  da UI continua precisando de uma tecla junto) e deixa um atalho valer com os modificadores dele segurados,
+  com outros segurados ou não.
+- Os botões do jogo, pelo que o jogador conhece: A pula, RT corre, o analógico para baixo agacha, Start pausa
+  (Back provavelmente volta ao checkpoint). As ações do motor aparecem como `input/jump`, `input/run`,
+  `input/slide`, `input/slidewithstick`, `input/restartchunk` e `input/pause` nas mensagens de erro do executável;
+  o mapa delas para os botões está no código, não no `data.pak`.
+- Teste no container: com R (Back) e Q (Y) segurados, e com Shift ligado ao Back segurado junto do Q, o atalho
+  Back + Y que o port vê nas leituras de XInput do jogo abriu o editor de avatar, então o teclado chega no jogo
+  pelo mesmo caminho do controle.
+- As telas do port (guia, editor, "Quem vai jogar?") leem as teclas como teclas: enquanto uma tecla está
+  segurada, e por 0,3 s depois, elas ignoram o controle, que com o teclado ligado mostraria a mesma tecla como
+  botão (um nome digitado com Espaço não vira o A).

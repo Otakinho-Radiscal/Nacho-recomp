@@ -44,6 +44,7 @@
 #include "../avatar_profile.h"
 #include "../../profile/profile_store.h"
 #include "../../ui/game_pad.h"
+#include "../../ui/keyboard.h"
 #include "../../ui/ui_common.h"
 #include "../util/avatar_editing.h"
 #include "../util/avatar_manifest.h"
@@ -72,8 +73,10 @@ double Seconds() {
 // holds the game's input back while it draws.
 using PadSnapshot = dcc::pad::State;
 
+// A key that is also the pad's button (the keyboard as a controller) is
+// taken as a key.
 PadSnapshot ReadPad() {
-  return dcc::pad::Read();
+  return dcc::keyboard::InUse() ? PadSnapshot{} : dcc::pad::Read();
 }
 
 bool EditorOnScreen() {

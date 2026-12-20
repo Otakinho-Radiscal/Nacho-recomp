@@ -57,7 +57,7 @@ maintainer before it goes in.
   Xbox 360 came with (taken from your system update) and the two the game awards, which pop up when you earn them
 - **The guide**: the controller's **Guide** button (or **F1**) opens a port menu in the style of the Xbox 360
   guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the gamer picture, the avatar editor,
-  video and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
+  video, controls and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
   `tools/prepare_sounds.py` the guide plays the console's own sounds
 - **Achievements**: the game's 12 achievements (15 with the second title update) unlock and are saved; its
   *Achievements* button opens them in the guide (the SDK's list is on F7)
@@ -67,7 +67,8 @@ maintainer before it goes in.
 - **Progress saved between races**: an improved best time is written a few seconds after the finish line, once
   the celebration is over, or sooner if you leave the results first, so closing the game no longer loses the
   races since the last visit to the main menu
-- **Controllers**: Xbox and PS4 pads through SDL3
+- **Controllers**: Xbox and PS4 pads through SDL3, and the keyboard as player 1's controller (WASD or the
+  arrows, Space jumps, Shift runs), with every key changed in the guide
 - **Direct3D 12 and Vulkan** renderers, with resolution scaling
 - **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
   Ghidra script
@@ -226,7 +227,9 @@ about ten times bigger. `-Prune` deletes the SDK's build folder once it is insta
 
 The first patch lets the game see the gamertag and XUID of the profile you pick (ReXGlue has one fixed "User"
 profile). The second fixes saving with the title update: ReXGlue read the save's name after the game had
-already reused the memory that held it.
+already reused the memory that held it. The third lets the keyboard pad take Shift, Ctrl and Alt as keys on
+their own, and keeps a held one from blocking the other keys (running with Shift while jumping with Space). After
+pulling a new patch, run `.\tools\build_sdk.ps1` again: it applies only the new ones.
 
 #### 3. Extract the game
 
@@ -298,6 +301,12 @@ under each option, a line says what it does. **Settings** has the volume, the vi
 They are kept in `dcc.toml`, in the port's folder; if the game stops starting after a change, the launcher's
 **System → Reset game settings** puts them back to their defaults (the old ones stay in `dcc.previous.toml`).
 
+**Keyboard.** The keyboard plays as player 1's controller, next to any controller: WASD or the arrows move (down
+crouches), Space jumps, Shift runs, Esc pauses, Enter confirms and Backspace goes back. The guide's **Controls**
+blade shows the keys of every button of the controller and changes them one by one: A on a button, then the new
+key, which leaves any other button that had it (a mouse button works too, though the game itself doesn't use the
+mouse). **Reset keys** puts the port's keys back, and *Keyboard as controller* turns it off.
+
 *Gamer picture*, in the guide, picks what the profile shows above the guide and on the "Who's playing?" screen:
 its avatar, one of the 13 pictures every Xbox 360 came with, or one of the two the game awards (locked until you
 earn them). The console's pictures come from the same system update:
@@ -352,7 +361,8 @@ out\build\win-amd64\Release\dcc.exe --title.game_root=assets
 Useful options: `--gpu.driver=vulkan`, `--gpu.resolution_scale_x=2 --gpu.resolution_scale_y=2`,
 `--log.level=debug`.
 
-Unlocked achievements are saved in `user\achievements\58410A71.toml`, next to `dcc.exe`.
+Run it from the port's folder, as above: the game finds `assets\`, `profiles\` and `avatar\` from there. Each
+profile's unlocked achievements are saved in `user\achievements\<XUID>\58410A71.toml`, in the port's folder.
 
 ## Troubleshooting
 
@@ -474,6 +484,7 @@ nacho-recomp/
 - [x] Gamer pictures: the console's and the game's, picked in the guide and shown on "Who's playing?"
 - [x] A launcher that prepares the game files, builds the port and starts it, in the style of the 2008
   dashboard, with the avatars in 3D; released as an installer and a zip with a lean SDK
+- [x] Keyboard as a controller, with every key changed in the guide
 - [ ] Local leaderboards with the best times
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
