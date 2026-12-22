@@ -13,10 +13,13 @@ can also be run and tested without the window:
   python launcher/py/nacho_setup.py awards
   python launcher/py/nacho_setup.py report [--failed COMMAND --error TEXT] [--version VERSION]
   python launcher/py/nacho_setup.py compiler
+  python launcher/py/nacho_setup.py update [--install]
 
 Options, before the command:
   --root <dir>   the port's folder (default: two folders above this script)
   --lang pt|en   the language of the texts (default: the system's)
+  --launcher-version <v>   the launcher's version (v1.0.0): what update
+                 compares with the newest release, and what build keeps
 
 It reports one JSON object per line on stdout, and nothing else goes there:
 
@@ -30,7 +33,7 @@ It reports one JSON object per line on stdout, and nothing else goes there:
 The exit code is 0 when it worked. prepare, build, awards and compiler also
 write all they say, as text, to logs/<command>.log in the port's folder.
 """
-import argparse, filecmp, glob, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.parse, urllib.request, zipfile
+import argparse, filecmp, glob, hashlib, importlib.util, json, locale, os, platform, re, shutil, stat, subprocess, sys, sysconfig, tempfile, time, traceback, urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -49,6 +52,10 @@ CONTENT_INSTALLER = 0x000B0000  # title updates and system updates
 CONTENT_MARKETPLACE = 0x00000002
 
 LANG = 'en'
+LAUNCHER_VERSION = ''   # the launcher's (--launcher-version), v1.0.0 for a release
+
+# The port's releases on GitHub, for update.
+REPO = 'Otakinho-Radiscal/Nacho-recomp'
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +248,7 @@ def status(paths):
          title_image=title_image if os.path.isfile(title_image) else '',
          sdk=os.path.isfile(paths.sdk_config()),
          built=os.path.isfile(paths.exe),
+         outdated=build_outdated(paths),
          exe=paths.exe,
          settings=any(os.path.isfile(p) for p in settings_files(paths)))
 
@@ -1475,6 +1483,7 @@ def cmd_build(paths, args):
                          % os.path.basename(paths.exe))
     sync_sdk_dlls(paths)
     place_vc_runtime(paths, env)
+    keep_build_version(paths)
     progress(1.0)
     took = time.monotonic() - started
     log(tr('Built in %s.', 'Compilou em %s.') % duration(took))
@@ -1769,6 +1778,147 @@ def cmd_reset_settings(paths, args):
     emit('result', reset=bool(moved), lines=lines)
 
 
+# ---------------------------------------------------------------------------
+# Updating to the newest release
+# ---------------------------------------------------------------------------
+
+def release_version(text):
+    """(1, 0, 0) for v1.0.0 or 1.0.0, and None for anything else: a build
+    from git (v1.0.0-3-gabc1234, dev) is no release."""
+    m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', (text or '').strip())
+    return tuple(int(n) for n in m.groups()) if m else None
+
+
+def based_on(text):
+    """The release a version is or comes after: (1, 0, 0) for v1.0.0, and for
+    a build from git made after it (v1.0.0-3-gabc1234). None for dev."""
+    m = re.match(r'v?(\d+)\.(\d+)\.(\d+)', (text or '').strip())
+    return tuple(int(n) for n in m.groups()) if m else None
+
+
+def build_version_file(paths):
+    return os.path.join(paths.build, 'nacho-version.txt')
+
+
+def keep_build_version(paths):
+    """After a build: which launcher's release it was, so that after an
+    update the launcher knows to build again."""
+    if not release_version(LAUNCHER_VERSION):
+        return
+    try:
+        with open(build_version_file(paths), 'w', encoding='utf-8') as f:
+            f.write(LAUNCHER_VERSION + '\n')
+    except OSError:
+        pass
+
+
+def build_outdated(paths):
+    """The build is of another release than the launcher's: the port was
+    updated and has to be built again. A release unpacks its files dated two
+    days back, older than a build made since, so Ninja wouldn't see them as
+    changed: the launcher builds it from scratch."""
+    if not release_version(LAUNCHER_VERSION) or not os.path.isfile(paths.exe):
+        return False
+    try:
+        with open(build_version_file(paths), encoding='utf-8') as f:
+            built = f.readline().strip()
+    except OSError:
+        return False  # built before the launcher kept the version
+    return built != LAUNCHER_VERSION
+
+
+def latest_release():
+    """GitHub's newest release of the port (not a pre-release): its version,
+    its page, its notes and its installer."""
+    request = urllib.request.Request('https://api.github.com/repos/%s/releases/latest' % REPO,
+                                     headers={'Accept': 'application/vnd.github+json',
+                                              'User-Agent': 'nacho-launcher'})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as r:
+            info = json.load(r)
+    except urllib.error.HTTPError as e:
+        raise SetupError(tr('GitHub did not answer (%s).', 'O GitHub não respondeu (%s).') % e.code)
+    except OSError as e:
+        raise SetupError(tr('GitHub did not answer (%s): is there internet?',
+                            'O GitHub não respondeu (%s): tem internet?') % getattr(e, 'reason', e))
+    setup = next((a for a in info.get('assets', []) if a.get('name', '').endswith('-setup.exe')), None)
+    return dict(tag=info.get('tag_name', ''),
+                page=info.get('html_url', 'https://github.com/%s/releases' % REPO),
+                notes=info.get('body') or '',
+                published=info.get('published_at', ''),
+                setup=setup)
+
+
+def cmd_update(paths, args):
+    """Whether there is a newer release than the launcher's; with --install,
+    its installer downloaded, for the launcher to start once it closes."""
+    step('check', tr('Looking for a new version', 'Procurando uma versão nova'))
+    latest = latest_release()
+    current, newest = based_on(LAUNCHER_VERSION), release_version(latest['tag'])
+    newer = bool(current and newest and newest > current)
+    git = os.path.isdir(os.path.join(paths.root, '.git'))
+    setup = latest['setup']
+    found = dict(current=LAUNCHER_VERSION, latest=latest['tag'], newer=newer, page=latest['page'],
+                 git=git, installer=bool(setup), notes=latest['notes'][:4000])
+    if not getattr(args, 'install', False):
+        emit('result', **found)
+        return
+    if not newer:
+        raise SetupError(tr('This is already the newest version (%s).', 'Esta já é a versão mais nova (%s).')
+                         % (latest['tag'] or LAUNCHER_VERSION))
+    if git:
+        raise SetupError(tr('This folder is a copy of the repository: update it with git pull.',
+                            'Esta pasta é uma cópia do repositório: atualize com git pull.'))
+    if not setup or not WINDOWS:
+        raise SetupError(tr('The release has no installer for this PC: download it from its page.',
+                            'O release não tem instalador para este PC: baixe da página dele.'))
+    step('download', tr('Downloading %s', 'Baixando %s') % setup['name'])
+    folder = os.path.join(tempfile.gettempdir(), 'nacho-recomp-update')
+    os.makedirs(folder, exist_ok=True)
+    target = os.path.join(folder, os.path.basename(setup['name']))
+    size = int(setup.get('size') or 0)
+    digest = hashlib.sha256()
+    done, started = 0, time.monotonic()
+    request = urllib.request.Request(setup['browser_download_url'], headers={'User-Agent': 'nacho-launcher'})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as r, open(target + '.part', 'wb') as f:
+            while True:
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                f.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                if size:
+                    took = time.monotonic() - started
+                    left = took / done * (size - done) if done and took > 1 else None
+                    progress(min(done / size, 1.0), remaining=left)
+    except OSError as e:
+        raise SetupError(tr('The download stopped (%s): try again.', 'O download parou (%s): tente de novo.')
+                         % getattr(e, 'reason', e))
+    if size and done != size:
+        raise SetupError(tr('The download came incomplete (%d of %d bytes): try again.',
+                            'O download veio incompleto (%d de %d bytes): tente de novo.') % (done, size))
+    # GitHub keeps each file's SHA-256 since 2025.
+    expected = (setup.get('digest') or '').lower()
+    if expected.startswith('sha256:') and expected[7:] != digest.hexdigest():
+        raise SetupError(tr('The installer came corrupted: its SHA-256 is not GitHub\'s. Try again.',
+                            'O instalador veio corrompido: o SHA-256 não bate com o do GitHub. Tente de novo.'))
+    os.replace(target + '.part', target)
+    log(tr('%s downloaded (%.1f MB).', '%s baixado (%.1f MB).') % (setup['name'], done / 1048576))
+    progress(1.0)
+    lines = [tr('nacho-recomp %s is downloaded.', 'O nacho-recomp %s foi baixado.') % latest['tag'],
+             tr('A starts its installer, and the launcher closes for it.',
+                'O A abre o instalador, e o launcher fecha para ele.'),
+             tr('The installer puts the new version in this folder, then opens the launcher.',
+                'O instalador põe a versão nova nesta pasta, e depois abre o launcher.'),
+             tr('The game\'s files, the profiles, the saves and the settings stay.',
+                'Os arquivos do jogo, os perfis, os saves e as configurações ficam.'),
+             tr('Then build the game again: Build, Build now.',
+                'Depois compile o jogo de novo: Compilar, Compilar agora.')]
+    emit('result', installer=target, lines=lines, **{k: v for k, v in found.items() if k != 'installer'})
+
+
 COMMANDS = {
     'status': (cmd_status, 'what is ready and what is missing'),
     'toolchain': (cmd_toolchain, 'where the compiler and build tools are'),
@@ -1779,6 +1929,7 @@ COMMANDS = {
     'report': (cmd_report, 'saves logs/nacho-recomp-report.txt, to attach to an issue on GitHub'),
     'compiler': (cmd_compiler, 'opens Microsoft\'s installer with the C++ build tools and Clang selected'),
     'reset-settings': (cmd_reset_settings, 'puts the game\'s settings (dcc.toml) back to their defaults'),
+    'update': (cmd_update, 'whether there is a newer release; --install downloads its installer'),
 }
 # The commands that do work, each with its file in logs/ (status, toolchain
 # and inspect only look, and the launcher runs them often).
@@ -1786,10 +1937,11 @@ LOGGED = ('prepare', 'build', 'awards', 'compiler')
 
 
 def main():
-    global LANG
+    global LANG, LAUNCHER_VERSION
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', default=ROOT)
     ap.add_argument('--lang', choices=('en', 'pt'))
+    ap.add_argument('--launcher-version', default='')
     sub = ap.add_subparsers(dest='command', required=True)
     for name, (_, help) in COMMANDS.items():
         p = sub.add_parser(name, help=help)
@@ -1797,6 +1949,8 @@ def main():
             p.add_argument('path')
         if name == 'prepare':
             p.add_argument('--gamertag', help='the gamertag to import a profile with')
+        if name == 'update':
+            p.add_argument('--install', action='store_true', help='download the installer of the newest release')
         if name == 'build':
             p.add_argument('--clean', action='store_true',
                            help='first take away what earlier builds left (out/build, generated/)')
@@ -1806,6 +1960,7 @@ def main():
             p.add_argument('--version', help='the launcher\'s version')
     args = ap.parse_args()
     LANG = args.lang or system_language()
+    LAUNCHER_VERSION = args.launcher_version
     paths = Paths(os.path.abspath(args.root))
     if args.command in LOGGED:
         open_log(paths.root, args.command)

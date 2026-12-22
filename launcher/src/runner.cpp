@@ -145,8 +145,11 @@ bool FindSetup(Setup* out, std::string* error) {
 }
 
 Run::Run(const Setup& setup, const std::vector<std::string>& args) {
-  std::vector<std::string> command = {Utf8(setup.python), "-X", "utf8", "-u", Utf8(setup.script),
-                                      "--root", Utf8(setup.root), "--lang", setup.lang};
+  // The launcher's version: update compares it with the newest release, and build keeps it.
+  std::vector<std::string> command = {Utf8(setup.python), "-X",     "utf8",      "-u",
+                                      Utf8(setup.script), "--root", Utf8(setup.root),
+                                      "--lang",           setup.lang, "--launcher-version",
+                                      NACHO_VERSION};
   command.insert(command.end(), args.begin(), args.end());
   std::vector<const char*> argv;
   for (const std::string& arg : command) {

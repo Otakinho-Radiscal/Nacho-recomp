@@ -53,7 +53,8 @@ class App {
  private:
   enum ChannelId { kPlay, kFiles, kBuild, kSystem, kChannelCount };
   enum class Do { kNothing, kPlay, kBuild, kOpenFolder, kQuit, kSearch, kShowLog, kAvatars, kPrepare, kReport,
-                kInstallCompiler, kCleanBuild, kResetSettings };
+                kInstallCompiler, kCleanBuild, kResetSettings, kUpdate, kCheckUpdate, kOpenRelease,
+                kRunInstaller };
   enum class Look { kAction, kGame, kStatus };
   enum class State { kNone, kReady, kMissing, kOptional };
   // The tiles that show the player's own pictures, when there are some, in
@@ -141,6 +142,10 @@ class App {
   void LoadPictures();
   void LoadAvatar();
   void StartTask(const std::string& title, std::vector<std::string> args);
+  // Build now's command: from scratch after an update (see nacho_setup.py's build_outdated).
+  std::vector<std::string> BuildArgs() const;
+  // The installer update downloaded, started on its own; the launcher closes for it.
+  void RunInstaller(const std::string& installer);
   void TaskDone();
   void CloseDialog();
   void DialogNext();
@@ -206,6 +211,11 @@ class App {
   // What the script says about the folder and the compiler.
   std::unique_ptr<Run> status_run_, toolchain_run_;
   Json status_, toolchain_;
+  // Whether there is a newer release, asked once when the launcher opens (and
+  // again from its tile when GitHub didn't answer).
+  std::unique_ptr<Run> update_run_;
+  Json update_;
+  bool update_failed_ = false;
   std::vector<std::string> log_;  // everything every command said
 
   // The command in front, and its dialog.

@@ -47,7 +47,8 @@ maintainer before it goes in.
 - **Native build**: 26,011 PowerPC functions translated to C++, no emulator involved
 - **Launcher**: a window in the style of the Xbox 360's 2008 dashboard that finds your packages, prepares the
   game's files, builds the port and starts it, with no terminal; your avatar stands beside its tiles in 3D, and its
-  avatars screen turns any profile's avatar round, closer, and tries on the game's avatar awards
+  avatars screen turns any profile's avatar round, closer, and tries on the game's avatar awards; **System →
+  Update** finds a new version on GitHub and installs it in the same folder
 - **Your Xbox 360 avatar**: read from your profile and built from the console's own avatar asset pack
 - **Avatar editor**: press **F6** (or **Back + Y** on the controller) in game to change your avatar, with
   a 3D preview, and the game swaps it in on the spot
@@ -56,9 +57,13 @@ maintainer before it goes in.
 - **Gamer pictures**: each profile shows its avatar or a gamer picture, picked in the guide from the pictures every
   Xbox 360 came with (taken from your system update) and the two the game awards, which pop up when you earn them
 - **The guide**: the controller's **Guide** button (or **F1**) opens a port menu in the style of the Xbox 360
-  guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, the gamer picture, the avatar editor,
-  video, controls and audio settings, and quit. Achievements pop up at the bottom of the screen in the same style, and with
-  `tools/prepare_sounds.py` the guide plays the console's own sounds
+  guide, with blades to flip through with LB and RB: resume, achievements and avatar awards, leaderboards, the
+  gamer picture, the avatar editor, local players, video, controls and audio settings, and quit. Achievements pop
+  up at the bottom of the screen in the same style, and with `tools/prepare_sounds.py` the guide plays the
+  console's own sounds
+- **Local leaderboards**: the guide's **Leaderboards** blade ranks every profile's best time of each of the game's
+  15 levels (USA, Europe and Japan), read from the progress they saved, since the game's own leaderboards need
+  Xbox LIVE
 - **Achievements**: the game's 12 achievements (15 with the second title update) unlock and are saved; its
   *Achievements* button opens them in the guide (the SDK's list is on F7)
 - **Title updates and DLC**: either of the game's two title updates is applied before recompiling, and the *City Lights* DLC
@@ -198,6 +203,12 @@ ever ask you for them. Keep them to yourself.
 The release brings the ReXGlue SDK already built and its own Python. Two packages come from PyPI the first time
 they are needed: cryptography, which decrypts the title update in seconds rather than minutes (about 4 MB), and
 PyAV, for the guide's sounds (about 40 MB).
+
+**Updates.** When the launcher opens it asks GitHub for the newest release. **System → Update** then shows it:
+A downloads its installer (its SHA-256 checked against GitHub's) and closes the launcher, and the installer puts
+the new version in the same folder, keeping the game's files, the profiles, the saves and the settings. Windows
+may warn about the installer, as it isn't signed. The next build after an update is from scratch. A folder that is
+a copy of the repository is updated with `git pull` instead.
 
 Everything the launcher's commands print also goes to `logs/` in the folder (`prepare.log`, `build.log`), so a
 step that failed can be read whole. When the compiler crashes in the middle of the build, which is most often a
@@ -502,7 +513,8 @@ nacho-recomp/
 - [x] A launcher that prepares the game files, builds the port and starts it, in the style of the 2008
   dashboard, with the avatars in 3D; released as an installer and a zip with a lean SDK
 - [x] Keyboard as a controller, with every key changed in the guide
-- [ ] Local leaderboards with the best times
+- [x] Local leaderboards with the best times (the DLC's levels and Hard Japan still to come)
+- [x] An update button in the launcher
 - [x] Local multiplayer: players 2 to 4 sign in with profiles of their own, from the guide
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)

@@ -63,6 +63,7 @@
 #include "../ui/game_pad.h"
 #include "../ui/guide_look.h"
 #include "../ui/keyboard.h"
+#include "../profile/leaderboards.h"
 #include "../profile/local_players.h"
 #include "../ui/ui_common.h"
 #include "guide_sounds.h"
@@ -108,6 +109,16 @@ const char* T(const char* en) {
       {"Controls", "Controles"},
       {"Keyboard", "Teclado"},
       {"Players", "Jogadores"},
+      {"Leaderboards", "Placares"},
+      {"USA", "EUA"},
+      {"Europe", "Europa"},
+      {"Japan", "Jap\xC3\xA3o"},
+      {"Level {}", "Fase {}"},
+      {"No times", "Sem tempos"},
+      {"you: #{}", "voc\xC3\xAA: #{}"},
+      {"Nobody has finished this level yet.", "Ningu\xC3\xA9m terminou esta fase ainda."},
+      {"The best times of your profiles, from their saved progress. A shows a level's. The DLC's levels and Hard Japan don't show here yet.",
+       "Os melhores tempos dos seus perfis, do progresso salvo deles. A mostra os de uma fase. As fases da DLC e o Hard Japan ainda n\xC3\xA3o aparecem aqui."},
       {"Player {}", "Jogador {}"},
       {"Who plays as player {}?", "Quem joga como jogador {}?"},
       {"New player", "Novo jogador"},
@@ -665,13 +676,24 @@ using dcc::ui::VerticalText;
 
 // --- The guide -------------------------------------------------------------------
 
-enum BladeId { kAbout, kAchievementsBlade, kHome, kPlayers, kVideo, kControls, kSystem, kBladeCount };
+enum BladeId {
+  kAbout,
+  kAchievementsBlade,
+  kLeaderboards,
+  kHome,
+  kPlayers,
+  kVideo,
+  kControls,
+  kSystem,
+  kBladeCount
+};
 
 enum class Do {
   kNothing,
   kResume,
   kShowAchievements,
   kShowAwards,
+  kShowLeaderboards,
   kShowSettings,
   kAvatarEditor,
   kShowPictures,
@@ -687,6 +709,7 @@ enum class Do {
   kSignOut,
   kAchievement,
   kAward,
+  kLeaderboardLevel,  // a level of the leaderboards: its times
 };
 
 // A row whose value left and right change.
@@ -867,12 +890,18 @@ class Guide final : public rex::ui::DialogBase {
                        });
     }
     awards_ = dcc::avatar_awards::All();
+    {
+      std::error_code ec;
+      board_ = dcc::leaderboards::Load(
+          std::filesystem::absolute(REX_PATHS().user_root.Get(), ec));
+    }
 
     const dcc::Profile* profile = dcc::ActiveProfile();
     gamertag_ = profile ? profile->gamertag : T("Player 1");
 
     blades_[kAbout].title = T("About");
     blades_[kAchievementsBlade].title = T("Achievements");
+    blades_[kLeaderboards].title = T("Leaderboards");
     blades_[kHome].title = gamertag_;
     blades_[kVideo].title = T("Video");
     blades_[kControls].title = T("Controls");
@@ -914,6 +943,7 @@ class Guide final : public rex::ui::DialogBase {
           add(T("Avatar awards"), std::format("{}/{}", awarded, awards_.size()), Do::kShowAwards,
               Pictogram::kShirt);
         }
+        add(T("Leaderboards"), "", Do::kShowLeaderboards, Pictogram::kPage);
         add(T("Gamer picture"), "", Do::kShowPictures, Pictogram::kPicture);
         add(T("Avatar editor"), "", Do::kAvatarEditor, Pictogram::kPerson);
         add(T("Settings"), "", Do::kShowSettings, Pictogram::kGear);
@@ -962,6 +992,41 @@ class Guide final : public rex::ui::DialogBase {
             row.icon = std::format("w{}", i);
             rows.push_back(std::move(row));
           }
+        }
+        break;
+      }
+      case kLeaderboards: {
+        static constexpr const char* kRegions[] = {"USA", "Europe", "Japan"};
+        const dcc::Profile* me = dcc::ActiveProfile();
+        for (int level = 0; level < dcc::leaderboards::kLevels; ++level) {
+          if (level % dcc::leaderboards::kLevelsPerRegion == 0) {
+            Row header;
+            header.label = T(kRegions[level / dcc::leaderboards::kLevelsPerRegion]);
+            header.header = true;
+            rows.push_back(std::move(header));
+          }
+          const auto& times = board_[size_t(level)];
+          Row row;
+          row.label = Tf("Level {}", level % dcc::leaderboards::kLevelsPerRegion + 1);
+          if (!times.empty()) {
+            // The fastest, and where the profile playing now stands when it isn't.
+            row.value = std::format("{}  {}", times[0].gamertag,
+                                    dcc::leaderboards::FormatTime(times[0].time_ms));
+            if (me && times[0].xuid != me->xuid) {
+              for (size_t i = 1; i < times.size(); ++i) {
+                if (times[i].xuid == me->xuid) {
+                  row.value = std::format("{}  ({})", row.value, Tf("you: #{}", i + 1));
+                  break;
+                }
+              }
+            }
+          } else {
+            row.value = T("No times");
+            row.dim = true;
+          }
+          row.action = Do::kLeaderboardLevel;
+          row.index = level;
+          rows.push_back(std::move(row));
         }
         break;
       }
@@ -1469,6 +1534,10 @@ class Guide final : public rex::ui::DialogBase {
       case Do::kSignInProfile:
       case Do::kSignInNew:
         return "Plays as this profile: its avatar, and its saves apart from the others'.";
+      case Do::kLeaderboardLevel:
+      case Do::kShowLeaderboards:
+        return "The best times of your profiles, from their saved progress. A shows a level's. "
+               "The DLC's levels and Hard Japan don't show here yet.";
       default:
         return nullptr;
     }
@@ -1565,6 +1634,9 @@ class Guide final : public rex::ui::DialogBase {
       case Do::kShowSettings:
         SwitchTo(kSystem, true);
         break;
+      case Do::kShowLeaderboards:
+        SwitchTo(kLeaderboards, true);
+        break;
       case Do::kAvatarEditor:
         Play(Sound::kSelect);
         Close(Now(), [] {
@@ -1624,6 +1696,7 @@ class Guide final : public rex::ui::DialogBase {
         break;
       case Do::kAchievement:
       case Do::kAward:
+      case Do::kLeaderboardLevel:
         detail_ = blade.focus;
         Play(Sound::kBladeOpen);
         break;
@@ -2042,6 +2115,10 @@ class Guide final : public rex::ui::DialogBase {
   void DrawDetail(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     const Blade& blade = blades_[blade_];
     const Row& row = blade.rows[size_t(detail_)];
+    if (row.action == Do::kLeaderboardLevel) {
+      DrawLevelTimes(dl, a, b, row.index);
+      return;
+    }
     const float isz = S(96);
     const ImVec2 i0 = {a.x + S(6), a.y + S(10)};
     if (Texture* icon = Icon(row)) {
@@ -2085,6 +2162,45 @@ class Guide final : public rex::ui::DialogBase {
     const float dy = i0.y + isz + S(18);
     dl->AddText(fonts_.Get(false), S(21), {a.x + S(6), dy}, C(232, 236, 240),
                 description.c_str(), nullptr, b.x - a.x - S(16));
+  }
+
+  // A level's leaderboard: its region and number, then each profile's best time, the fastest
+  // first, the profile playing now in lime.
+  void DrawLevelTimes(ImDrawList* dl, ImVec2 a, ImVec2 b, int level) {
+    static constexpr const char* kRegions[] = {"USA", "Europe", "Japan"};
+    const auto& times = board_[size_t(level)];
+    const dcc::Profile* me = dcc::ActiveProfile();
+    float y = a.y + S(8);
+    const std::string title =
+        std::format("{} - {}", T(kRegions[level / dcc::leaderboards::kLevelsPerRegion]),
+                    Tf("Level {}", level % dcc::leaderboards::kLevelsPerRegion + 1));
+    dl->AddText(fonts_.Get(true), S(24), {a.x + S(6), y}, C(255, 255, 255), title.c_str());
+    y += S(40);
+    if (times.empty()) {
+      dl->AddText(fonts_.Get(false), S(21), {a.x + S(6), y}, C(200, 208, 218),
+                  T("Nobody has finished this level yet."));
+      return;
+    }
+    const float rank_x = a.x + S(6), name_x = a.x + S(52);
+    const float time_right = b.x - S(10);
+    const float line = S(30);
+    const int fit = std::max(1, int((b.y - y - S(6)) / line));
+    for (size_t i = 0; i < times.size() && int(i) < fit; ++i) {
+      const bool mine = me && times[i].xuid == me->xuid;
+      const ImU32 ink = mine ? C(190, 240, 60) : C(232, 236, 240);
+      if (i % 2 == 0) {
+        dl->AddRectFilled({a.x, y - S(3)}, {b.x - S(4), y + line - S(5)}, C(255, 255, 255, 0.05f));
+      }
+      const std::string rank = std::format("{}", i + 1);
+      dl->AddText(fonts_.Get(true), S(21), {rank_x, y}, ink, rank.c_str());
+      const std::string time = dcc::leaderboards::FormatTime(times[i].time_ms);
+      const float time_w = fonts_.Measure(true, S(21), time.c_str()).x;
+      const std::string name =
+          fonts_.Fit(false, S(21), times[i].gamertag, time_right - time_w - S(16) - name_x);
+      dl->AddText(fonts_.Get(false), S(21), {name_x, y}, ink, name.c_str());
+      dl->AddText(fonts_.Get(true), S(21), {time_right - time_w, y}, ink, time.c_str());
+      y += line;
+    }
   }
 
   // The gamer pictures in a grid under their sections' names, the picture in
@@ -2366,6 +2482,7 @@ class Guide final : public rex::ui::DialogBase {
 
   Fonts fonts_;
   std::array<Blade, kBladeCount> blades_;
+  dcc::leaderboards::Board board_;  // read when the guide opens
   std::vector<AchievementView> achievements_;
   std::vector<const dcc::avatar_awards::Award*> awards_;
   std::map<std::string, std::vector<uint8_t>> pngs_;

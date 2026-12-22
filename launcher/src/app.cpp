@@ -198,6 +198,32 @@ const char* App::T(const char* en) const {
        "Falta: o A abre o instalador da Microsoft com o C++ e o Clang já marcados."},
       {"Getting the compiler", "Buscando o compilador"},
       {"Build from scratch", "Compilar do zero"},
+      {"Update", "Atualizar"},
+      {"Looking...", "Procurando..."},
+      {"Looking on GitHub for a new version.", "Procurando uma versão nova no GitHub."},
+      {"Couldn't look", "Não deu para procurar"},
+      {"GitHub didn't answer: A looks again.", "O GitHub não respondeu: o A procura de novo."},
+      {"There is a new version. This folder is a copy of the repository: update it with git pull.",
+       "Tem uma versão nova. Esta pasta é uma cópia do repositório: atualize com git pull."},
+      {"A new version is out: A downloads its installer, and the launcher closes for it to install. The game's "
+       "files, the profiles and the saves stay.",
+       "Saiu uma versão nova: o A baixa o instalador dela, e o launcher fecha para ele instalar. Os arquivos do "
+       "jogo, os perfis e os saves ficam."},
+      {"A new version is out: A opens its page.", "Saiu uma versão nova: o A abre a página dela."},
+      {"Up to date", "Atualizado"},
+      {"New: %s", "Nova: %s"},
+      {"This is the newest version. A opens the releases' page.",
+       "Esta é a versão mais nova. O A abre a página dos releases."},
+      {"Downloading the new version", "Baixando a versão nova"},
+      {"Install", "Instalar"},
+      {"The installer didn't start: ", "O instalador não abriu: "},
+      {"Updated", "Atualizado"},
+      {"nacho-recomp was updated: build it again in the Build channel.",
+       "O nacho-recomp foi atualizado: compile de novo no canal Compilar."},
+      {"nacho-recomp was updated: this builds the game again from scratch, which takes as long as the first "
+       "build. The saves stay.",
+       "O nacho-recomp foi atualizado: isto compila o jogo de novo do zero, o que demora como a primeira "
+       "compilação. Os saves ficam."},
       {"Reset game settings", "Restaurar ajustes"},
       {"Resetting the game's settings", "Restaurando as configura\xC3\xA7\xC3\xB5" "es do jogo"},
       {"The game is open: close it first.", "O jogo est\xC3\xA1 aberto: feche ele antes."},
@@ -277,6 +303,7 @@ App::App(SDL_Window* window, const dcc::ui::Fonts& fonts, Setup setup, std::stri
     sounds_ = std::make_unique<Sounds>(setup_.root / "sounds");
     sounds_->Play(Sound::kOpen);
     Refresh();
+    update_run_ = std::make_unique<Run>(setup_, std::vector<std::string>{"update"});
   }
   Build();
 }
@@ -312,10 +339,13 @@ void App::Build() {
   Channel& play = channels_[kPlay];
   play.title = T("Play");
   play.tiles.clear();
-  const bool built = ready("built");
+  // After an update the build is of the old version: it has to be built again first.
+  const bool outdated = ready("outdated");
+  const bool built = ready("built") && !outdated;
   play.tiles.push_back({"Doritos Crash Course", known && !built ? T("Build it first") : T("Play"),
-                        known && !built ? T("The game isn't built yet: build it in the Build channel.")
-                                        : T("Starts the game."),
+                        known && outdated ? T("nacho-recomp was updated: build it again in the Build channel.")
+                        : known && !built ? T("The game isn't built yet: build it in the Build channel.")
+                                          : T("Starts the game."),
                         Do::kPlay, Pictogram::kPlay, Look::kGame, State::kNone, known && !built});
   const size_t profiles = status_["profiles"].size();
   const bool avatars = ready("avatar_parts");
@@ -377,9 +407,11 @@ void App::Build() {
   build.tiles.clear();
   const bool tools = toolchain_["ok"].boolean();
   const bool can_build = !known || !tools_known || (game && tools);
-  build.tiles.push_back({T("Build now"), said(built, T("Ready"), ""),
-                         can_build ? T("Turns the game into a PC program. The first time takes a few minutes.")
-                                   : T("Needs the game's files and the compiler first."),
+  build.tiles.push_back({T("Build now"), outdated ? T("Updated") : said(built, T("Ready"), ""),
+                         !can_build  ? T("Needs the game's files and the compiler first.")
+                         : outdated  ? T("nacho-recomp was updated: this builds the game again from scratch, "
+                                         "which takes as long as the first build. The saves stay.")
+                                     : T("Turns the game into a PC program. The first time takes a few minutes."),
                          Do::kBuild, Pictogram::kHammer, Look::kAction, State::kNone, !can_build});
   build.tiles.push_back({T("Build from scratch"), "",
                          T("Deletes CMake's cache, the compiled files and the generated code, and builds again as after "
@@ -413,6 +445,45 @@ void App::Build() {
   system.tiles.clear();
   system.tiles.push_back({T("About"), std::string("nacho-recomp ") + NACHO_VERSION,
                           Utf8(setup_.root), Do::kNothing, Pictogram::kGear});
+  {
+    // A new version: A downloads its installer, which puts it in this folder once the launcher
+    // closes. A copy of the repository is updated with git instead.
+    Tile tile{T("Update"), "", "", Do::kNothing, Pictogram::kRefresh};
+    const bool newer = update_["newer"].boolean();
+    const std::string& latest = update_["latest"].text();
+    if (update_run_) {
+      tile.status = T("Looking...");
+      tile.caption = T("Looking on GitHub for a new version.");
+    } else if (update_failed_ || update_.is_null()) {
+      tile.status = T("Couldn't look");
+      tile.caption = T("GitHub didn't answer: A looks again.");
+      tile.action = Do::kCheckUpdate;
+    } else if (newer && update_["git"].boolean()) {
+      tile.status = latest;
+      tile.caption = T("There is a new version. This folder is a copy of the repository: update it with git pull.");
+      tile.action = Do::kOpenRelease;
+      tile.state = State::kOptional;
+    } else if (newer && update_["installer"].boolean()) {
+      char text[64];
+      std::snprintf(text, sizeof(text), T("New: %s"), latest.c_str());
+      tile.status = text;
+      tile.caption = T("A new version is out: A downloads its installer, and the launcher closes for it to "
+                       "install. The game's files, the profiles and the saves stay.");
+      tile.action = Do::kUpdate;
+      tile.state = State::kMissing;
+    } else if (newer) {
+      tile.status = latest;
+      tile.caption = T("A new version is out: A opens its page.");
+      tile.action = Do::kOpenRelease;
+      tile.state = State::kOptional;
+    } else {
+      tile.status = T("Up to date");
+      tile.caption = T("This is the newest version. A opens the releases' page.");
+      tile.action = Do::kOpenRelease;
+      tile.state = State::kReady;
+    }
+    system.tiles.push_back(std::move(tile));
+  }
   system.tiles.push_back({T("Log"), "", T("What the launcher's commands said, to see what went wrong."),
                           Do::kShowLog, Pictogram::kPage});
   system.tiles.push_back({T("Report a problem"), "",
@@ -551,6 +622,38 @@ void App::StartTask(const std::string& title, std::vector<std::string> args) {
   task_ = std::make_unique<Run>(setup_, args);
 }
 
+std::vector<std::string> App::BuildArgs() const {
+  if (status_["outdated"].boolean()) {
+    return {"build", "--clean"};
+  }
+  return {"build"};
+}
+
+// Starts the installer in the background, into this folder and in the launcher's language, and
+// closes the launcher: the installer replaces its files, and offers to open it again at the end.
+void App::RunInstaller(const std::string& installer) {
+  const std::string dir = "/DIR=" + Utf8(setup_.root);
+  const char* lang = portuguese_ ? "/LANG=brazilianportuguese" : "/LANG=english";
+  const char* argv[] = {installer.c_str(), dir.c_str(), lang, nullptr};
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv);
+  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+  SDL_Process* process = SDL_CreateProcessWithProperties(props);
+  SDL_DestroyProperties(props);
+  if (!process) {
+    dialog_ = std::make_unique<Dialog>();
+    dialog_->title = T("Update");
+    dialog_->error = std::string(T("The installer didn't start: ")) + SDL_GetError();
+    dialog_->lines.push_back(installer);
+    dialog_->done = true;
+    log_.push_back("!! " + dialog_->error);
+    return;
+  }
+  SDL_DestroyProcess(process);  // only the launcher's hold on it
+  log_.push_back("Installer started: " + installer);
+  quit_ = true;
+}
+
 // A command ended: what A does next, if it worked.
 void App::TaskDone() {
   Dialog& d = *dialog_;
@@ -573,6 +676,8 @@ void App::TaskDone() {
     }
   } else if (d.command == "build") {
     d.next = Do::kPlay;
+  } else if (d.command == "update" && !d.result["installer"].text().empty()) {
+    d.next = Do::kRunInstaller;
   } else if (d.command == "report") {
     // The folder with the file, then the new issue to attach it to.
     const std::string folder = "file:///" + d.result["folder"].text();
@@ -607,12 +712,18 @@ void App::DialogNext() {
       break;
     }
     case Do::kBuild:
-      StartTask(T("Building"), {"build"});
+      StartTask(T("Building"), BuildArgs());
       break;
     case Do::kPlay:
       CloseDialog();
       Play();
       break;
+    case Do::kRunInstaller: {
+      const std::string installer = d.result["installer"].text();
+      CloseDialog();
+      RunInstaller(installer);
+      break;
+    }
     default:
       CloseDialog();
       break;
@@ -641,6 +752,16 @@ void App::Pump() {
   };
   take(status_run_, &status_);
   take(toolchain_run_, &toolchain_);
+  if (update_run_) {
+    take(update_run_, &update_);
+    if (!update_run_) {
+      update_failed_ = update_.is_null();
+      if (update_["newer"].boolean()) {
+        log_.push_back("nacho-recomp " + update_["latest"].text() + " is out (this is " + NACHO_VERSION + ")");
+      }
+      changed = true;
+    }
+  }
   // The items the game awards, out of the title update, the first time the
   // status says they could be and aren't; then the status again.
   if (!awards_asked_ && status_["awards_package"].boolean() && status_["avatar_parts"].boolean() &&
@@ -906,7 +1027,29 @@ void App::Activate() {
   }
   switch (tile.action) {
     case Do::kPlay: Play(); break;
-    case Do::kBuild: StartTask(T("Building"), {"build"}); break;
+    case Do::kBuild: StartTask(T("Building"), BuildArgs()); break;
+    case Do::kUpdate:
+      if (game_) {
+        CloseDialog();
+        dialog_ = std::make_unique<Dialog>();
+        dialog_->title = T("Update");
+        dialog_->error = T("The game is open: close it first.");
+        dialog_->done = true;
+        break;
+      }
+      StartTask(T("Downloading the new version"), {"update", "--install"});
+      break;
+    case Do::kCheckUpdate:
+      update_failed_ = false;
+      update_ = Json();
+      update_run_ = std::make_unique<Run>(setup_, std::vector<std::string>{"update"});
+      Build();
+      break;
+    case Do::kOpenRelease: {
+      const std::string& page = update_["page"].text();
+      SDL_OpenURL(page.empty() ? "https://github.com/Otakinho-Radiscal/Nacho-recomp/releases" : page.c_str());
+      break;
+    }
     case Do::kOpenFolder: {
       const std::string url = "file:///" + Utf8(setup_.root);
       SDL_OpenURL(url.c_str());
@@ -2186,7 +2329,10 @@ void App::DrawDialog(ImDrawList* dl, ImVec2 size) {
   float hx = x;
   const float hy = b.y - S(24);
   if (d.done && d.ok && d.next != Do::kNothing) {
-    const char* next = d.next == Do::kPrepare ? T("Prepare") : d.next == Do::kBuild ? T("Build now") : T("Play");
+    const char* next = d.next == Do::kPrepare        ? T("Prepare")
+                       : d.next == Do::kBuild        ? T("Build now")
+                       : d.next == Do::kRunInstaller ? T("Install")
+                                                     : T("Play");
     Hint(dl, &hx, hy, 'A', next, false);
     Hint(dl, &hx, hy, 'B', T("Close"), false);
   } else if (d.done) {

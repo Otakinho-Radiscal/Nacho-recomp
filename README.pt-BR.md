@@ -48,7 +48,8 @@ pelo mantenedor antes de entrar.
 - **Build nativo**: 26.011 funções PowerPC traduzidas para C++, sem emulador
 - **Launcher**: uma janela no estilo da dashboard de 2008 do Xbox 360 que acha os seus pacotes, prepara os
   arquivos do jogo, compila o port e abre o jogo, sem terminal; o seu avatar fica em pé ao lado dos blocos, em 3D,
-  e a tela de avatares gira e aproxima o avatar de qualquer perfil e experimenta os prêmios de avatar do jogo
+  e a tela de avatares gira e aproxima o avatar de qualquer perfil e experimenta os prêmios de avatar do jogo;
+  **Sistema → Atualizar** acha uma versão nova no GitHub e instala na mesma pasta
 - **Seu avatar do Xbox 360**: lido do seu perfil e montado com o pacote de avatar do próprio console
 - **Editor de avatar**: aperte **F6** (ou **Back + Y** no controle) durante o jogo para mudar o seu avatar,
   com prévia em 3D, e o jogo troca na hora
@@ -57,10 +58,13 @@ pelo mantenedor antes de entrar.
 - **Imagens do jogador**: cada perfil mostra o avatar ou uma imagem do jogador, escolhida no guia entre as que
   vinham em todo Xbox 360 (tiradas da sua atualização de sistema) e as duas que o jogo dá, que aparecem num aviso
   quando você ganha
-- **O guia**: o botão **Guide** do controle (ou **F1**) abre um menu do port no estilo do guia do Xbox 360,
-  com lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, a imagem do jogador, o editor de avatar,
-  configurações de vídeo, controles e áudio, e sair. As conquistas aparecem na parte de baixo da tela no mesmo estilo, e com
-  o `tools/prepare_sounds.py` o guia toca os sons do próprio console
+- **O guia**: o botão **Guide** do controle (ou **F1**) abre um menu do port no estilo do guia do Xbox 360, com
+  lâminas para folhear com LB e RB: continuar, conquistas e prêmios de avatar, placares, a imagem do jogador, o
+  editor de avatar, jogadores locais, configurações de vídeo, controles e áudio, e sair. As conquistas aparecem na
+  parte de baixo da tela no mesmo estilo, e com o `tools/prepare_sounds.py` o guia toca os sons do próprio console
+- **Placares locais**: a lâmina **Placares** do guia classifica o melhor tempo de cada perfil em cada uma das 15
+  fases do jogo (EUA, Europa e Japão), lido do progresso que eles salvaram, já que os placares do próprio jogo
+  precisam da Xbox LIVE
 - **Conquistas**: as 12 conquistas do jogo (15 com o segundo update) desbloqueiam e ficam salvas; o botão
   *Achievements* do jogo abre as conquistas no guia (a lista do SDK fica no F7)
 - **Updates e DLC**: qualquer um dos dois title updates do jogo é aplicado antes de recompilar, e a DLC *City Lights* se instala a
@@ -200,6 +204,12 @@ pedir isso a você. Guarde isso só pra você.
 O release traz o ReXGlue SDK já compilado e um Python próprio. Dois pacotes vêm do PyPI na primeira vez que são
 usados: o cryptography, que decripta o title update em segundos em vez de minutos (uns 4 MB), e o PyAV, para os
 sons do guia (uns 40 MB).
+
+**Atualizações.** Ao abrir, o launcher pergunta ao GitHub qual é o release mais novo. **Sistema → Atualizar**
+mostra: o A baixa o instalador (com o SHA-256 conferido com o do GitHub) e fecha o launcher, e o instalador põe a
+versão nova na mesma pasta, mantendo os arquivos do jogo, os perfis, os saves e as configurações. O Windows pode
+avisar sobre o instalador, que não é assinado. A primeira compilação depois de uma atualização é do zero. Uma pasta
+que é uma cópia do repositório se atualiza com `git pull`.
 
 Tudo o que os comandos do launcher escrevem também vai para `logs/` na pasta (`prepare.log`, `build.log`), então
 dá para ler inteiro um passo que deu errado. Quando o compilador trava no meio da compilação, o que quase sempre é
@@ -505,7 +515,8 @@ nacho-recomp/
 - [x] Um launcher que prepara os arquivos do jogo, compila o port e abre o jogo, no estilo da dashboard de 2008,
   com os avatares em 3D; distribuído como instalador e zip, com um SDK enxuto
 - [x] Teclado como controle, com cada tecla trocada no guia
-- [ ] Placar local com os melhores tempos
+- [x] Placar local com os melhores tempos (as fases da DLC e o Hard Japan ainda faltam)
+- [x] Botão de atualizar no launcher
 - [x] Multiplayer local: os jogadores 2 a 4 entram com perfis próprios, pelo guia
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
