@@ -82,6 +82,16 @@ foreach ($tool in 'git', 'cmake', 'ninja') {
     }
 }
 
+# On Windows, a Windows cmake (Visual Studio's, or the one CI installs): the
+# cmake of MSYS2, devkitPro, Cygwin or Git for Windows names the system
+# "MSYS", and the SDK's win-* presets turn off ("Could not use disabled preset").
+if (-not $IsLinux) {
+    $cmake = (Get-Command cmake).Source
+    if ($cmake -match 'msys|cygwin|mingw|devkitPro|Git\\usr\\bin') {
+        throw "This window's cmake is $cmake, which turns off the SDK's win-* presets. Run . .\dev-shell.ps1 first, in this window."
+    }
+}
+
 # 1) The SDK's source, only the commit of the release (the full history is
 #    over a gigabyte).
 if (-not (Test-Path (Join-Path $Dir 'CMakeLists.txt'))) {
