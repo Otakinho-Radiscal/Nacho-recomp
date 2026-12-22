@@ -103,6 +103,20 @@ jobs:
           # The SDK, built, where build_sdk.ps1 installs it.
           New-Item -ItemType Directory -Force "$stage/rexglue-sdk/out/install" | Out-Null
           Copy-Item -Recurse port/rexglue-sdk/out/install/win-amd64 "$stage/rexglue-sdk/out/install/"
+          # The Visual C++ runtime next to rexglue.exe and the SDK's DLLs, from
+          # the Visual Studio that built them (app-local, as Microsoft allows
+          # for the files on its REDIST list): an older runtime installed on a
+          # PC crashes programs built with a newer one. After each build the
+          # launcher puts the newest copy at hand next to dcc.exe too.
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
+                 Where-Object { $_.Parent.Parent.Name -match '^\d+(\.\d+)+$' } |
+                 Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $crt) { throw "no Visual C++ redist folder in $vs" }
+          Copy-Item "$($crt.FullName)\msvcp140*.dll", "$($crt.FullName)\vcruntime140*.dll" `
+            "$stage/rexglue-sdk/out/install/win-amd64/bin/"
+          "Visual C++ runtime from $($crt.FullName)"
           # The launcher, next to launcher/py/nacho_setup.py's folder.
           Copy-Item port/launcher/out/win-amd64/nacho-launcher.exe $stage/
 
