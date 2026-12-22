@@ -29,6 +29,7 @@
 #include <rex/ppc/hook.h>
 
 #include "avatar_profile.h"
+#include "../profile/local_players.h"
 #include "../profile/profile_store.h"
 #include "lzx_frame.h"
 #include "xam_avatar_assets.h"
@@ -100,21 +101,32 @@ uint32_t Finish(uint32_t overlapped, X_HRESULT hr) {
 }
 
 // Manifests por usuário: o 0 vem do perfil (manifest.bin); os outros jogadores
-// (tela dividida) ganham um avatar aleatório, mantido durante a sessão.
+// (tela dividida) vêm do perfil com que entraram (local_players.h), ou ganham
+// um avatar aleatório, mantido até alguém entrar ou sair naquele lugar.
 std::mutex manifest_mutex;
-std::map<uint32_t, std::array<uint8_t, avatar::kManifestSize>> manifests;
+struct CachedManifest {
+  std::array<uint8_t, avatar::kManifestSize> bytes{};
+  uint32_t revision = 0;
+};
+std::map<uint32_t, CachedManifest> manifests;
 
 bool LoadManifest(uint32_t user_index, uint8_t* out) {
   std::lock_guard lock(manifest_mutex);
+  const uint32_t revision = user_index ? dcc::players::Revision(user_index) : 0;
   auto found = manifests.find(user_index);
+  if (found != manifests.end() && found->second.revision != revision) {
+    manifests.erase(found);
+    found = manifests.end();
+  }
   if (found == manifests.end()) {
     std::array<uint8_t, avatar::kManifestSize> manifest{};
     bool ok = false;
-    if (user_index == 0) {
-      const auto path = dcc::ActiveManifestPath();
+    const std::filesystem::path path =
+        user_index == 0 ? dcc::ActiveManifestPath() : dcc::players::ManifestPath(user_index);
+    if (!path.empty()) {
       std::ifstream in(path, std::ios::binary);
       if (in.read(reinterpret_cast<char*>(manifest.data()), manifest.size())) {
-        REXLOG_INFO("Avatar: manifest do usuário 0 lido de '{}'", path.string());
+        REXLOG_INFO("Avatar: manifest do usuário {} lido de '{}'", user_index, path.string());
         ok = true;
       } else {
         REXLOG_WARN("Avatar: '{}' não encontrado, usando um avatar aleatório", path.string());
@@ -123,9 +135,9 @@ bool LoadManifest(uint32_t user_index, uint8_t* out) {
     if (!ok && !avatar::RandomManifests(manifest.data(), 1, 3)) {
       return false;
     }
-    found = manifests.emplace(user_index, manifest).first;
+    found = manifests.emplace(user_index, CachedManifest{manifest, revision}).first;
   }
-  std::memcpy(out, found->second.data(), avatar::kManifestSize);
+  std::memcpy(out, found->second.bytes.data(), avatar::kManifestSize);
   return true;
 }
 
@@ -187,7 +199,7 @@ bool SaveUserManifest(uint32_t user, const uint8_t* manifest, std::string* error
     std::lock_guard lock(manifest_mutex);
     std::array<uint8_t, avatar::kManifestSize> copy;
     std::memcpy(copy.data(), manifest, copy.size());
-    manifests[user] = copy;
+    manifests[user] = CachedManifest{copy, user ? dcc::players::Revision(user) : 0};
     ++manifest_revisions[user];
   }
   // XN_SYS_AVATARCHANGED (XNID(4, XNOTIFY_SYSTEM, 0x17)), with the users whose

@@ -71,6 +71,9 @@ pelo mantenedor antes de entrar.
   desde a última volta ao menu principal
 - **Controles**: Xbox e PS4 via SDL3, e o teclado como controle do jogador 1 (WASD ou as setas, Espaço pula,
   Shift corre), com cada tecla trocada no guia
+- **Multiplayer local**: a tela dividida do jogo para 2 a 4 jogadores, com um controle para cada um ou com o
+  teclado como um deles; cada jogador entra com um perfil próprio (gamertag, avatar e saves) na lâmina
+  **Jogadores** do guia, ou quando o jogo pede
 - Renderização em **Direct3D 12 e Vulkan**, com escala de resolução
 - **Kit de engenharia reversa**: extratores de STFS, XEX e `data.pak`, mapa RTTI com 632 classes da engine e
   script para o Ghidra
@@ -107,7 +110,7 @@ flowchart LR
 | | Mínimo (estimado) | Recomendado (testado) |
 |---|---|---|
 | **Sistema** | Windows 10 64-bit | Windows 11 64-bit |
-| **Processador** | Intel Core i5-4460 ou AMD Ryzen 3 1200 | Intel Core i5-12400 ou AMD Ryzen 5 5600 (testado num i5-13450HX) |
+| **Processador** | Intel Core i5-4460 ou AMD Ryzen 3 1200 | Intel Core i5-12400 ou AMD Ryzen 5 5600 (testado num i5-13450HX e num i5-14450HX) |
 | **Memória** | 8 GB | 16 GB |
 | **Placa de vídeo** | NVIDIA GeForce GTX 750 Ti ou AMD Radeon RX 460 | NVIDIA GeForce RTX 3050 (testada) ou AMD Radeon RX 5500 XT |
 | **Armazenamento** | 2 GB para o jogo e a compilação, e uns 10 GB para o Visual Studio | O mesmo, num SSD |
@@ -129,10 +132,11 @@ Testados até agora:
 
 | PC | Primeira compilação | Jogo |
 |---|---|---|
+| Intel Core i5-14450HX, 16 GB, NVIDIA GeForce RTX 5050 | 1 min 13 s | |
 | Intel Core i5-13450HX, 16 GB, NVIDIA GeForce RTX 3050 6 GB | 2 min 20 s | 60 fps |
 | Intel Core i5-6300HQ (4 threads), Intel HD Graphics 530 | 9 min | 9 a 11 fps: lento demais para jogar |
 
-O mínimo é uma estimativa a partir do que a compilação e o renderizador precisam, e desses dois. Em vídeo
+O mínimo é uma estimativa a partir do que a compilação e o renderizador precisam, e desses PCs. Em vídeo
 integrado, experimente **Modo de renderização → Rápido** na lâmina Vídeo do guia. Se você jogar em outra coisa,
 conte como foi numa [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
 
@@ -188,9 +192,9 @@ pedir isso a você. Guarde isso só pra você.
    pendrive ou uma pasta com as suas cópias (ou arraste para a janela). Ele lista o que achou; se achou um perfil,
    digite a gamertag dele (o pacote não tem), e aperte **Preparar**: ele extrai o jogo, aplica o title update,
    copia a DLC, tira as peças de avatar, os sons e as imagens, e importa o perfil.
-3. **Compilar agora**. A primeira compilação transforma o jogo inteiro em C++ e compila: uns 2 minutos e meio
-   num i5-13450HX com 16 GB de RAM, mais em PCs mais lentos. O launcher mostra quanto falta. As próximas são
-   rápidas.
+3. **Compilar agora**. A primeira compilação transforma o jogo inteiro em C++ e compila: de cerca de 1 minuto e 15
+   (num i5-14450HX com 16 GB de RAM) a 2 e meio (num i5-13450HX), mais em PCs mais lentos. O launcher mostra quanto
+   falta. As próximas são rápidas.
 4. **Jogar**.
 
 O release traz o ReXGlue SDK já compilado e um Python próprio. Dois pacotes vêm do PyPI na primeira vez que são
@@ -232,7 +236,10 @@ O primeiro patch faz o jogo ver a gamertag e o XUID do perfil escolhido (o ReXGl
 O segundo conserta o save com o update: o ReXGlue lia o nome do save depois que o jogo já tinha reaproveitado a
 memória onde ele estava. O terceiro deixa o teclado como controle aceitar Shift, Ctrl e Alt sozinhos como teclas,
 e impede que um deles segurado trave as outras teclas (correr no Shift enquanto pula no Espaço). Depois de puxar um
-patch novo, rode o `.\tools\build_sdk.ps1` de novo: ele aplica só os novos.
+patch novo, rode o `.\tools\build_sdk.ps1` de novo: ele aplica só os novos. O quarto faz do teclado um jogador
+próprio (`hid.mnk_user`). O quinto responde um ajuste de perfil que nunca foi gravado como um console responde,
+com o tipo dele e sem dados: sem ele o jogo lia o save com a cópia do ajuste errado, passando do fim do buffer, o
+que estragava os dados do jogador 2. O sexto entra com os jogadores 2 a 4 com perfis próprios.
 
 #### 3. Extraia o jogo
 
@@ -253,8 +260,8 @@ cmake --preset win-amd64
 cmake --build --preset win-amd64-release
 ```
 
-O build roda o `rexglue codegen` e depois compila todo o C++ gerado, então a primeira vez demora (uns 2 minutos
-e meio num i5-13450HX com 16 GB de RAM). Para iterar mais rápido, configure com
+O build roda o `rexglue codegen` e depois compila todo o C++ gerado, então a primeira vez demora (cerca de 1 minuto
+e 15 num i5-14450HX com 16 GB de RAM, 2 e meio num i5-13450HX). Para iterar mais rápido, configure com
 `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
 
 #### 5. Configure avatares e perfis (opcional)
@@ -308,7 +315,16 @@ Restaurar ajustes** do launcher volta tudo para o padrão (as antigas ficam no `
 (para baixo agacha), Espaço pula, Shift corre, Esc pausa, Enter confirma e Backspace volta. A lâmina
 **Controles** do guia mostra as teclas de cada botão do controle e troca uma por uma: A num botão, e depois a
 tecla nova, que sai de qualquer outro botão que a tinha (um botão do mouse também serve, embora o jogo em si não
-use o mouse). **Restaurar teclas** volta as teclas do port, e *Teclado como controle* desliga.
+use o mouse). **Restaurar teclas** volta as teclas do port, e *Teclado como controle* desliga. *Teclado joga
+como* faz dele um jogador próprio (2 a 4), para o multiplayer local com menos controles.
+
+**Multiplayer local.** Ligue um controle para cada jogador (ou ponha *Teclado joga como* em Jogador 2 e jogue no
+teclado) e escolha *Local Multiplayer* no jogo. Cada jogador que entra faz login, como num console: quando o jogo
+pede, o guia abre na lâmina **Jogadores** para o controle que apertou A ou Start, com os perfis de `profiles/` que
+ninguém está usando e *Novo jogador*, que cria um perfil "Jogador 2" (3 ou 4) na primeira vez. Qualquer controle ou
+o teclado escolhe ali. No guia, RB na primeira lâmina (a da sua gamertag) também leva até ela, para entrar com um
+jogador antes do jogo pedir, trocar quem joga como ele ou tirá-lo. Cada jogador guarda o próprio avatar, melhores
+tempos e saves na pasta do perfil; as conquistas são do jogador 1.
 
 *Imagem do jogador*, no guia, escolhe o que o perfil mostra em cima do guia e na tela "Quem vai jogar?": o avatar,
 uma das 13 imagens que vinham em todo Xbox 360, ou uma das duas que o jogo dá (bloqueadas até você ganhar). As
@@ -438,7 +454,7 @@ nacho-recomp/
 │   ├── profile/            perfis, imagens do jogador e a tela "Quem vai jogar?"
 │   ├── ui/                 fontes, texturas, desenho e o controle, usados pelas telas
 │   └── xam/                telas do sistema que o jogo abre (conquistas)
-├── patches/rexglue-sdk/    patches do SDK (perfis, nomes de save)
+├── patches/rexglue-sdk/    patches do SDK (perfis, saves, teclado, jogadores locais)
 ├── thirdparty/mspack/      libmspack (decodificador LZX)
 ├── thirdparty/stb/         stb_image (decodificador PNG, para as figuras das conquistas e prêmios)
 ├── tools/                  extratores de STFS / XEX / pak, grafo de chamadas, prepare_avatar.py, prepare_sounds.py, prepare_gamerpics.py, build_sdk.ps1
@@ -490,6 +506,7 @@ nacho-recomp/
   com os avatares em 3D; distribuído como instalador e zip, com um SDK enxuto
 - [x] Teclado como controle, com cada tecla trocada no guia
 - [ ] Placar local com os melhores tempos
+- [x] Multiplayer local: os jogadores 2 a 4 entram com perfis próprios, pelo guia
 - [ ] Tela dividida com o avatar de cada controle
 - [ ] Modo online (um port de PC não entra na Xbox LIVE, então por um servidor da comunidade)
 - [x] Opções gráficas no guia: resolução, resolução de renderização até 4x, anti-aliasing, filtro de texturas,

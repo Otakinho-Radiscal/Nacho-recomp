@@ -1,0 +1,624 @@
+From: nacho-recomp
+Subject: [PATCH] xam: players 2 to 4 of a local multiplayer game
+
+XAM had one user: every call for user 1 to 3 answered that nobody was signed
+in, so a title's local multiplayer could not add a player. The host can now
+sign in users 1 to 3 with profiles of their own (rex/xam/local_users.h), as a
+console's sign-in screen does for a player who joins. XAM answers for them as
+for user 0: XUID, name, gamertag and sign-in state, privileges, their profile
+settings (title-specific ones kept under the player's name) and their content
+(kept under their XUID). Achievements stay user 0's: one earned by another
+local player is logged and not kept.
+
+diff --git a/include/rex/xam/content_manager.h b/include/rex/xam/content_manager.h
+index 771a1ec..056a9bc 100644
+--- a/include/rex/xam/content_manager.h
++++ b/include/rex/xam/content_manager.h
+@@ -155,6 +155,10 @@ class IContentManager : public NonCopyable {
+   /** Returns the folder of the running title's user content for the signed in profile. */
+   [[nodiscard]] virtual std::filesystem::path ResolveGameUserContentPath() = 0;
+ 
++  /** Returns the folder of the running title's user content for the profile named |user_name|. */
++  [[nodiscard]] virtual std::filesystem::path ResolveGameUserContentPath(
++      std::string_view user_name) = 0;
++
+   [[nodiscard]] virtual bool IsContentOpen(const kernel::XCONTENT_AGGREGATE_DATA& data) const = 0;
+ 
+   /**
+diff --git a/include/rex/xam/local_users.h b/include/rex/xam/local_users.h
+new file mode 100644
+index 0000000..3bd1b44
+--- /dev/null
++++ b/include/rex/xam/local_users.h
+@@ -0,0 +1,53 @@
++/**
++ * @file        rex/xam/local_users.h
++ * @brief       Players 2 to 4 of a local multiplayer game, signed in by the host.
++ *
++ * @copyright   Copyright (c) 2026 nacho-recomp
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#pragma once
++
++#include <optional>
++#include <string>
++
++#include <rex/platform.h>
++#include <rex/types.h>
++
++namespace rex::xam {
++
++/** A signed-in user: its XUID and name. */
++struct LocalUser {
++  u64 xuid = 0;
++  std::string name;
++};
++
++/**
++ * Signs in user 1, 2 or 3 with a profile of its own, as a console's sign-in UI does for a player
++ * who joins: XAM then answers for it as for user 0 (its XUID, name and sign-in state, its profile
++ * settings and its content, kept apart under its XUID and name). The host tells the title with
++ * XN_SYS_SIGNINCHANGED. Any thread.
++ *
++ * @param user_index 1 to 3.
++ * @param xuid An offline XUID that no other signed-in user has.
++ * @param name The gamertag, 1 to 15 characters.
++ * @return False when no title runs, or for a bad index or XUID.
++ */
++REX_XAM_API bool SignInLocalUser(u32 user_index, u64 xuid, std::string name);
++
++/**
++ * Signs out user 1, 2 or 3. Any thread.
++ *
++ * @return False when the user was not signed in.
++ */
++REX_XAM_API bool SignOutLocalUser(u32 user_index);
++
++/**
++ * Returns a signed-in user: 0 is the title's profile, 1 to 3 the players signed in with
++ * SignInLocalUser. Any thread.
++ */
++REX_XAM_API std::optional<LocalUser> GetLocalUser(u32 user_index);
++
++}  // namespace rex::xam
+diff --git a/src/xam/app/xgi_app.cpp b/src/xam/app/xgi_app.cpp
+index f0bed6d..bba6d84 100644
+--- a/src/xam/app/xgi_app.cpp
++++ b/src/xam/app/xgi_app.cpp
+@@ -103,6 +103,12 @@ kernel::X_HRESULT XGIApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
+         for (u32 i = 0; i < achievement_count; ++i) {
+           u32 id = entries[i].id;
+           REXXAM_DEBUG("XGIUserWriteAchievements: id={} ({})", id, i);
++          // The achievements are user 0's: another local player's would land on user 0.
++          if (entries[i].user_index != 0) {
++            REXXAM_INFO("XGIUserWriteAchievements: achievement {} of user {} is not kept", id,
++                        u32{entries[i].user_index});
++            continue;
++          }
+           (void)achievements_.UnlockAchievement(id, rex::xam::AchievementNotification::kShow);
+         }
+       } else {
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index f347874..6e10fb2 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -497,10 +497,12 @@ Result<void> ContentManager::DeleteContent(u64 xuid, const kernel::XCONTENT_AGGR
+ }
+ 
+ std::filesystem::path ContentManager::ResolveGameUserContentPath() {
+-  auto title_id = std::format("{:08X}", this->GetTitleID());
+-  auto user_name = rex::string::to_path(user_profile_.GetName());
++  return ResolveGameUserContentPath(user_profile_.GetName());
++}
+ 
+-  return root_path_ / title_id / kGameUserContentDirName / user_name;
++std::filesystem::path ContentManager::ResolveGameUserContentPath(std::string_view user_name) {
++  auto title_id = std::format("{:08X}", this->GetTitleID());
++  return root_path_ / title_id / kGameUserContentDirName / rex::string::to_path(user_name);
+ }
+ 
+ std::unique_ptr<ContentPackage> ContentManager::DetachPackage(const std::string_view root_name) {
+diff --git a/src/xam/content_manager.h b/src/xam/content_manager.h
+index f871f3d..2701d3c 100644
+--- a/src/xam/content_manager.h
++++ b/src/xam/content_manager.h
+@@ -113,6 +113,7 @@ class ContentManager final : public rex::xam::IContentManager {
+       std::string_view file_name, u64 xuid, u32 title_id,
+       rex::kernel::XContentType content_type) const override;
+   std::filesystem::path ResolveGameUserContentPath() override;
++  std::filesystem::path ResolveGameUserContentPath(std::string_view user_name) override;
+   bool IsContentOpen(const kernel::XCONTENT_AGGREGATE_DATA& data) const override;
+   void CloseOpenedFilesFromContent(std::string_view root_name) override;
+   [[nodiscard]] Result<PackageInfo> InspectPackage(
+diff --git a/src/xam/user_profile.cpp b/src/xam/user_profile.cpp
+index bb33b78..f7f478e 100644
+--- a/src/xam/user_profile.cpp
++++ b/src/xam/user_profile.cpp
+@@ -124,7 +124,7 @@ UserProfile::Setting* UserProfile::GetSetting(u32 setting_id) {
+ 
+ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
+   if (setting->IsTitleSpecific()) {
+-    auto content_dir = content_->ResolveGameUserContentPath();
++    auto content_dir = content_->ResolveGameUserContentPath(name_);
+     auto setting_id = std::format("{:08X}", setting->setting_id);
+     auto file_path = content_dir / setting_id;
+     if (auto serialized_data = rex::platform::ReadHostFile(file_path)) {
+@@ -139,7 +139,7 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
+ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
+   if (setting->IsTitleSpecific()) {
+     auto serialized_setting = setting->Serialize();
+-    auto content_dir = content_->ResolveGameUserContentPath();
++    auto content_dir = content_->ResolveGameUserContentPath(name_);
+     std::error_code ec;
+     std::filesystem::create_directories(content_dir, ec);
+     if (ec) {
+diff --git a/src/xam/xam_content.cpp b/src/xam/xam_content.cpp
+index 2dea347..c43de2c 100644
+--- a/src/xam/xam_content.cpp
++++ b/src/xam/xam_content.cpp
+@@ -59,10 +59,24 @@ u32 XamContentResolve_entry([[maybe_unused]] u32 user_index,
+   return kernel::X_ERROR_NOT_FOUND;
+ }
+ 
+-u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device_id,
+-                                     u32 content_type, [[maybe_unused]] u32 content_flags,
+-                                     u32 items_per_enumerate, MappedU32 buffer_size_ptr,
+-                                     MappedU32 handle_out) {
++namespace {
++
++// The XUID whose content a user's call reaches: a local player's own (rex/xam/local_users.h),
++// user 0's for the rest (user 0, and calls for no user in particular).
++u64 ContentXUID(u32 user_index) {
++  if (user_index != 0 && user_index < 4) {
++    if (auto signed_in = CurrentXAM().FindUserProfile(user_index)) {
++      return signed_in->GetXUID();
++    }
++  }
++  return CurrentXAM().GetUserProfile().GetXUID();
++}
++
++}  // namespace
++
++u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_type,
++                                     [[maybe_unused]] u32 content_flags, u32 items_per_enumerate,
++                                     MappedU32 buffer_size_ptr, MappedU32 handle_out) {
+   REX_ASSERT(handle_out != nullptr);
+ 
+   auto device_info = device_id == 0 ? nullptr : rex::xam::GetPlaceholderDevice(device_id);
+@@ -77,7 +91,7 @@ u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device
+     *buffer_size_ptr = sizeof(kernel::XCONTENT_DATA) * items_per_enumerate;
+   }
+ 
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = ContentXUID(user_index);
+ 
+   StaticItemList items(items_per_enumerate, sizeof(kernel::XCONTENT_DATA));
+ 
+@@ -126,10 +140,10 @@ u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device
+ 
+ enum class DispositionState : u8 { kUnknown = 0, kCreate = 1, kOpen = 2 };
+ 
+-u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
++u32 CreateAndMountContent(u32 user_index, MappedString root_name, MappedVoid content_data_ptr,
+                           u32 content_data_size, u32 flags, MappedU32 disposition_ptr,
+                           MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = ContentXUID(user_index);
+ 
+   kernel::XCONTENT_AGGREGATE_DATA content_data;
+   if (content_data_size == sizeof(kernel::XCONTENT_DATA)) {
+@@ -271,27 +285,30 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+   }
+ }
+ 
+-u32 XamContentCreateEx_entry([[maybe_unused]] u32 user_index, MappedString root_name,
+-                             MappedVoid content_data_ptr, u32 flags, MappedU32 disposition_ptr,
+-                             MappedU32 license_mask_ptr, [[maybe_unused]] u32 cache_size,
+-                             [[maybe_unused]] u64 content_size, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
+-                               disposition_ptr, license_mask_ptr, overlapped_ptr);
++u32 XamContentCreateEx_entry(u32 user_index, MappedString root_name, MappedVoid content_data_ptr,
++                             u32 flags, MappedU32 disposition_ptr, MappedU32 license_mask_ptr,
++                             [[maybe_unused]] u32 cache_size, [[maybe_unused]] u64 content_size,
++                             MappedVoid overlapped_ptr) {
++  return CreateAndMountContent(user_index, root_name, content_data_ptr,
++                               sizeof(kernel::XCONTENT_DATA), flags, disposition_ptr,
++                               license_mask_ptr, overlapped_ptr);
+ }
+ 
+-u32 XamContentCreate_entry([[maybe_unused]] u32 user_index, MappedString root_name,
+-                           MappedVoid content_data_ptr, u32 flags, MappedU32 disposition_ptr,
+-                           MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
+-                               disposition_ptr, license_mask_ptr, overlapped_ptr);
++u32 XamContentCreate_entry(u32 user_index, MappedString root_name, MappedVoid content_data_ptr,
++                           u32 flags, MappedU32 disposition_ptr, MappedU32 license_mask_ptr,
++                           MappedVoid overlapped_ptr) {
++  return CreateAndMountContent(user_index, root_name, content_data_ptr,
++                               sizeof(kernel::XCONTENT_DATA), flags, disposition_ptr,
++                               license_mask_ptr, overlapped_ptr);
+ }
+ 
+ u32 XamContentCreateInternal_entry(MappedString root_name, MappedVoid content_data_ptr, u32 flags,
+                                    MappedU32 disposition_ptr, MappedU32 license_mask_ptr,
+                                    [[maybe_unused]] u32 cache_size,
+                                    [[maybe_unused]] u64 content_size, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_AGGREGATE_DATA),
+-                               flags, disposition_ptr, license_mask_ptr, overlapped_ptr);
++  return CreateAndMountContent(0, root_name, content_data_ptr,
++                               sizeof(kernel::XCONTENT_AGGREGATE_DATA), flags, disposition_ptr,
++                               license_mask_ptr, overlapped_ptr);
+ }
+ 
+ u32 XamContentOpenFile_entry([[maybe_unused]] u32 user_index,
+diff --git a/src/xam/xam_state.cpp b/src/xam/xam_state.cpp
+index 851e7b5..b96ce1d 100644
+--- a/src/xam/xam_state.cpp
++++ b/src/xam/xam_state.cpp
+@@ -1,6 +1,7 @@
+ #include "xam/xam_state.h"
+ 
+ #include <atomic>
++#include <utility>
+ 
+ #include <rex/assert.h>
+ #include <rex/module.h>
+@@ -41,6 +42,44 @@ const XAMTitle& CurrentTitle() {
+   return CurrentXAM().GetTitle();
+ }
+ 
++std::shared_ptr<rex::xam::UserProfile> XAMState::FindUserProfile(u32 user_index) {
++  if (user_index == 0) {
++    // Not owned: user 0's profile lives as long as this state.
++    return std::shared_ptr<rex::xam::UserProfile>(std::shared_ptr<void>(), user_profile_.get());
++  }
++  if (user_index >= local_users_.size()) {
++    return nullptr;
++  }
++  std::lock_guard lock(local_users_mutex_);
++  return local_users_[user_index];
++}
++
++bool XAMState::SignInLocalUser(u32 user_index, u64 xuid, std::string name) {
++  if (user_index == 0 || user_index >= local_users_.size() || xuid == 0 ||
++      xuid == user_profile_->GetXUID()) {
++    return false;
++  }
++  auto profile = std::make_shared<rex::xam::UserProfile>();
++  profile->SetIdentity(xuid, std::move(name));
++  profile->SetContentManager(*content_manager_, [this] { return content_manager_->GetTitleID(); });
++  std::lock_guard lock(local_users_mutex_);
++  for (u32 other = 1; other < local_users_.size(); ++other) {
++    if (other != user_index && local_users_[other] && local_users_[other]->GetXUID() == xuid) {
++      return false;
++    }
++  }
++  local_users_[user_index] = std::move(profile);
++  return true;
++}
++
++bool XAMState::SignOutLocalUser(u32 user_index) {
++  if (user_index == 0 || user_index >= local_users_.size()) {
++    return false;
++  }
++  std::lock_guard lock(local_users_mutex_);
++  return std::exchange(local_users_[user_index], nullptr) != nullptr;
++}
++
+ XAMTitle::XAMTitle(const XAMKernelInterfaces& title)
+     : XAMKernelInterfaces(title),
+       objects(Require<kernel::IObjectTable>()),
+diff --git a/src/xam/xam_state.h b/src/xam/xam_state.h
+index 0f2f19c..8a8d04e 100644
+--- a/src/xam/xam_state.h
++++ b/src/xam/xam_state.h
+@@ -81,6 +81,19 @@ class XAMState : public rex::NonCopyable {
+ 
+   rex::xam::UserProfile& GetUserProfile() { return *user_profile_; }
+ 
++  /**
++   * Returns the profile of a signed-in user: 0 is the title's, 1 to 3 the local players the host
++   * signed in (rex/xam/local_users.h). Null for a user nobody signed in. Any thread; the profile
++   * stays valid while the pointer is held, even if the user signs out meanwhile.
++   */
++  std::shared_ptr<rex::xam::UserProfile> FindUserProfile(u32 user_index);
++
++  /** Signs in user 1 to 3 with a profile of its own. False for a bad index or XUID. */
++  bool SignInLocalUser(u32 user_index, u64 xuid, std::string name);
++
++  /** Signs out user 1 to 3. False when nobody was signed in there. */
++  bool SignOutLocalUser(u32 user_index);
++
+   rex::xam::AppManager& GetAppManager() { return *app_manager_; }
+ 
+   /** Returns the title ID of the executable, 0 when the executable has no execution info. */
+@@ -161,6 +174,8 @@ class XAMState : public rex::NonCopyable {
+   XAMTitle title_;
+   std::unique_ptr<rex::xam::AppManager> app_manager_;
+   std::unique_ptr<rex::xam::UserProfile> user_profile_;
++  std::mutex local_users_mutex_;
++  std::array<std::shared_ptr<rex::xam::UserProfile>, 4> local_users_;  // [0] unused
+   std::unique_ptr<ContentManager> content_manager_;
+   std::unique_ptr<AchievementManager> achievement_manager_;
+   std::mutex heap_mutex_;
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 6b9ac47..1b898d1 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -10,7 +10,10 @@
+  */
+ 
+ #include "xam/xam_state.h"
++#include <array>
+ #include <cstring>
++#include <memory>
++#include <optional>
+ 
+ #include "xam/xam_ui.h"
+ #include <rex/logging/log_category.h>
+@@ -20,6 +23,7 @@
+ #include <rex/memory/mapped_ptr.h>
+ #include <rex/xam/achievement_manager.h>
+ #include <rex/xam/content_manager.h>
++#include <rex/xam/local_users.h>
+ #include <rex/xam/user_profile.h>
+ #include <rex/kernel/thread_registry.h>
+ #include <rex/types.h>
+@@ -42,6 +46,16 @@ namespace xam {
+ 
+ using namespace rex::kernel;
+ 
++namespace {
++
++// The profile of a signed-in user (0, or a local player 1 to 3), null when nobody is signed in
++// there.
++std::shared_ptr<rex::xam::UserProfile> SignedIn(u32 user_index) {
++  return user_index < 4 ? CurrentXAM().FindUserProfile(user_index) : nullptr;
++}
++
++}  // namespace
++
+ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, MappedU64 xuid_ptr) {
+   REX_ASSERT(type_mask == 1 || type_mask == 2 || type_mask == 3 || type_mask == 4 ||
+              type_mask == 7);
+@@ -51,11 +65,10 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, MappedU64 xuid_ptr) {
+   u32 result = kernel::X_E_NO_SUCH_USER;
+   u64 xuid = 0;
+   if (user_index < 4) {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
+-      auto type = user_profile.GetType() & type_mask;
++    if (auto user_profile = SignedIn(user_index)) {
++      auto type = user_profile->GetType() & type_mask;
+       if (type & (1 | 2 | 4)) {
+-        xuid = user_profile.GetXUID();
++        xuid = user_profile->GetXUID();
+         result = kernel::X_E_SUCCESS;
+       }
+     }
+@@ -68,11 +81,8 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, MappedU64 xuid_ptr) {
+ 
+ u32 XamUserGetSigninState_entry(u32 user_index) {
+   u32 signin_state = 0;
+-  if (user_index < 4) {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
+-      signin_state = user_profile.GetSigninState();
+-    }
++  if (auto user_profile = SignedIn(user_index)) {
++    signin_state = user_profile->GetSigninState();
+   }
+   return signin_state;
+ }
+@@ -94,14 +104,14 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, [[maybe_unused]] u32 flags,
+   }
+ 
+   std::memset(info, 0, sizeof(X_USER_SIGNIN_INFO));
+-  if (user_index) {
++  auto user_profile = SignedIn(user_index);
++  if (!user_profile) {
+     return static_cast<i32>(kernel::X_E_NO_SUCH_USER);
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-  info->xuid = user_profile.GetXUID();
+-  info->signin_state = user_profile.GetSigninState();
+-  rex::string::CopyTruncating(info->name, user_profile.GetName(), rex::CountOf(info->name));
++  info->xuid = user_profile->GetXUID();
++  info->signin_state = user_profile->GetSigninState();
++  rex::string::CopyTruncating(info->name, user_profile->GetName(), rex::CountOf(info->name));
+   return kernel::X_E_SUCCESS;
+ }
+ 
+@@ -110,12 +120,12 @@ u32 XamUserGetName_entry(u32 user_index, MappedString buffer, u32 buffer_len) {
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
++  auto user_profile = SignedIn(user_index);
++  if (!user_profile) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-  const auto& user_name = user_profile.GetName();
++  const auto user_name = user_profile->GetName();
+   rex::string::CopyTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
+   return kernel::X_E_SUCCESS;
+ }
+@@ -125,7 +135,8 @@ u32 XamUserGetGamerTag_entry(u32 user_index, MappedWString buffer, u32 buffer_le
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
++  auto user_profile = SignedIn(user_index);
++  if (!user_profile) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+@@ -133,8 +144,7 @@ u32 XamUserGetGamerTag_entry(u32 user_index, MappedWString buffer, u32 buffer_le
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-  auto user_name = rex::string::ToUTF16(user_profile.GetName());
++  auto user_name = rex::string::ToUTF16(user_profile->GetName());
+   rex::string::CopyAndSwapTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
+   return kernel::X_E_SUCCESS;
+ }
+@@ -192,7 +202,12 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+     return kernel::X_ERROR_INSUFFICIENT_BUFFER;
+   }
+ 
+-  if (!by_xuid && user_index) {
++  // The profiles the read can name: by user index, that user's; by XUID, a signed-in user's.
++  std::array<std::shared_ptr<rex::xam::UserProfile>, 4> signed_in;
++  for (u32 i = 0; i < signed_in.size(); ++i) {
++    signed_in[i] = SignedIn(i);
++  }
++  if (!by_xuid && (user_index >= 4 || !signed_in[user_index])) {
+     if (overlapped) {
+       CurrentTitle().overlapped_dispatcher.Complete(
+           CurrentTitle().membase.HostToGuestVirtual(overlapped),
+@@ -202,8 +217,6 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-
+   auto out_header = reinterpret_cast<X_USER_READ_PROFILE_SETTINGS*>(buffer);
+   auto out_setting = reinterpret_cast<rex::xam::X_USER_PROFILE_SETTING*>(&out_header[1]);
+   out_header->setting_count = xuid_entries * setting_count;
+@@ -213,11 +226,17 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+       CurrentTitle().membase.HostToGuestVirtual(buffer), buffer, buffer_size, needed_header_size);
+   for (u32 x = 0; x < xuid_entries; ++x) {
+     const u64 xuid = by_xuid ? static_cast<u64>(xuids[x]) : 0;
+-    const bool own_profile = !by_xuid || xuid == user_profile.GetXUID();
++    rex::xam::UserProfile* user_profile = by_xuid ? nullptr : signed_in[user_index].get();
++    for (const auto& candidate : signed_in) {
++      if (by_xuid && candidate && candidate->GetXUID() == xuid) {
++        user_profile = candidate.get();
++      }
++    }
++    const bool own_profile = user_profile != nullptr;
+     for (u32 n = 0; n < setting_count; ++n) {
+       u32 setting_id = setting_ids[n];
+       rex::xam::UserProfile::Setting* setting =
+-          own_profile ? user_profile.GetSetting(setting_id) : nullptr;
++          own_profile ? user_profile->GetSetting(setting_id) : nullptr;
+       if (own_profile && !setting) {
+         REX_XAM_STUB("XamUserReadProfileSettingsEx setting {:08X}", setting_id);
+       }
+@@ -277,7 +296,8 @@ u32 XamUserWriteProfileSettings_entry([[maybe_unused]] u32 title_id, u32 user_in
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+ 
+-  if (user_index) {
++  auto signed_in = SignedIn(user_index);
++  if (!signed_in) {
+     if (overlapped) {
+       CurrentTitle().overlapped_dispatcher.Complete(overlapped.GetGuestAddress(),
+                                                     {.result = kernel::X_ERROR_NO_SUCH_USER});
+@@ -286,7 +306,7 @@ u32 XamUserWriteProfileSettings_entry([[maybe_unused]] u32 title_id, u32 user_in
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
++  auto& user_profile = *signed_in;
+ 
+   for (u32 n = 0; n < setting_count; ++n) {
+     const rex::xam::X_USER_PROFILE_SETTING& setting = settings[n];
+@@ -340,7 +360,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, [[maybe_unused]] u32 mask, Mappe
+       return kernel::X_ERROR_INVALID_PARAMETER;
+     }
+ 
+-    if (user_index) {
++    if (!SignedIn(user_index)) {
+       return kernel::X_ERROR_NO_SUCH_USER;
+     }
+   }
+@@ -350,7 +370,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, [[maybe_unused]] u32 mask, Mappe
+ }
+ 
+ u32 XamUserContentRestrictionGetFlags_entry(u32 user_index, MappedU32 out_flags) {
+-  if (user_index) {
++  if (!SignedIn(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+@@ -360,7 +380,7 @@ u32 XamUserContentRestrictionGetFlags_entry(u32 user_index, MappedU32 out_flags)
+ 
+ u32 XamUserContentRestrictionGetRating_entry(u32 user_index, [[maybe_unused]] u32 unk1,
+                                              MappedU32 out_unk2, MappedU32 out_unk3) {
+-  if (user_index) {
++  if (!SignedIn(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+@@ -391,7 +411,7 @@ u32 XamUserGetMembershipTier_entry(u32 user_index) {
+   if (user_index >= 4) {
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+-  if (user_index) {
++  if (!SignedIn(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+   return 6;
+@@ -406,9 +426,8 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, [[maybe_unused]] u32 unk1,
+   if (user_index >= 4) {
+     result = kernel::X_ERROR_INVALID_PARAMETER;
+   } else {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
+-      if (user_profile.GetSigninState() == 0) {
++    if (auto user_profile = SignedIn(user_index)) {
++      if (user_profile->GetSigninState() == 0) {
+         result = kernel::X_ERROR_NOT_LOGGED_ON;
+       } else {
+         are_friends = 0;
+@@ -787,6 +806,42 @@ u32 XamSessionRefObjByHandle_entry(u32 handle, MappedU32 obj_ptr) {
+ }  // namespace xam
+ }  // namespace rex
+ 
++namespace rex::xam {
++
++bool SignInLocalUser(u32 user_index, u64 xuid, std::string name) {
++  XAMState* state = FindCurrentXAM();
++  if (!state || !state->SignInLocalUser(user_index, xuid, std::move(name))) {
++    return false;
++  }
++  if (auto signed_in = state->FindUserProfile(user_index)) {
++    REXXAM_INFO("User {} signed in: {} ({:016X})", user_index, signed_in->GetName(), xuid);
++  }
++  return true;
++}
++
++bool SignOutLocalUser(u32 user_index) {
++  XAMState* state = FindCurrentXAM();
++  if (!state || !state->SignOutLocalUser(user_index)) {
++    return false;
++  }
++  REXXAM_INFO("User {} signed out", user_index);
++  return true;
++}
++
++std::optional<LocalUser> GetLocalUser(u32 user_index) {
++  XAMState* state = FindCurrentXAM();
++  if (!state || user_index >= 4) {
++    return std::nullopt;
++  }
++  auto signed_in = state->FindUserProfile(user_index);
++  if (!signed_in) {
++    return std::nullopt;
++  }
++  return LocalUser{signed_in->GetXUID(), signed_in->GetName()};
++}
++
++}  // namespace rex::xam
++
+ REX_XAM_BODY(__imp__XamUserGetXUID, rex::xam::XamUserGetXUID_entry)
+ REX_XAM_BODY(__imp__XamUserGetSigninState, rex::xam::XamUserGetSigninState_entry)
+ REX_XAM_BODY(__imp__XamUserGetSigninInfo, rex::xam::XamUserGetSigninInfo_entry)

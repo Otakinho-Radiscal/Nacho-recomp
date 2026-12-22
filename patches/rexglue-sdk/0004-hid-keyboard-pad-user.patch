@@ -1,0 +1,87 @@
+From: nacho-recomp
+Subject: [PATCH] hid: hid.mnk_user, the user the keyboard and mouse pad plays as
+
+The keyboard and mouse pad always fed user 0, with the first pad. With
+hid.mnk_user at 1 to 3 it is a user of its own, so a local multiplayer game
+has one more player than the pads plugged in. The idle pad stays with user 0,
+and a change of the setting lists the devices again.
+
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 59aba13..15662db 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -40,6 +40,9 @@ class REX_HID_API InputSettings final : public SettingOwner {
+   REX_SETTING(f64, left_stick_deadzone, 0.0, "Left stick deadzone", Range{0.0, 0.99});
+   REX_SETTING(f64, right_stick_deadzone, 0.0, "Right stick deadzone", Range{0.0, 0.99});
+   REX_SETTING(bool, mnk_mode, false, "Keyboard and mouse act as a pad");
++  REX_SETTING(u32, mnk_user, 0,
++              "The user the keyboard and mouse pad plays as: 0 with the first pad, 1 to 3 on its own",
++              Range{0, 3});
+   REX_SETTING(bool, mnk_mouse, false, "The mouse moves the right stick");
+   REX_SETTING(f64, mnk_sensitivity, 1.0, "Mouse to stick sensitivity", Range{0.01, 100.0});
+   REX_SETTING(bool, mnk_passthrough, false, "Keys reach the title as keystrokes");
+diff --git a/src/hid/assignment.cpp b/src/hid/assignment.cpp
+index 9ed5168..8e220eb 100644
+--- a/src/hid/assignment.cpp
++++ b/src/hid/assignment.cpp
+@@ -67,10 +67,12 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+ }
+ 
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared) {
++                                                          bool shared, u32 synthetic_user) {
+   std::array<std::vector<DeviceKey>, kMaxUsers> users;
+   for (const Device& device : devices) {
+-    if (shared || device.synthetic) {
++    if (device.synthetic && device.counts && !shared && synthetic_user < kMaxUsers) {
++      users[synthetic_user].push_back(device.key);
++    } else if (shared || device.synthetic) {
+       users[0].push_back(device.key);
+     } else if (device.ordinal < kMaxUsers) {
+       users[device.ordinal].push_back(device.key);
+diff --git a/src/hid/input_internal.h b/src/hid/input_internal.h
+index 40c5ba4..005577a 100644
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -118,10 +118,12 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+  * Assigns devices to users.
+  *
+  * @param shared True when every device feeds user 0.
++ * @param synthetic_user The user of the synthetic devices that count (the keyboard and mouse pad);
++ * the others (the idle pad) stay with user 0.
+  * @return The devices of each user in list order. Devices without an ordinal go to user 0.
+  */
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared);
++                                                          bool shared, u32 synthetic_user = 0);
+ 
+ /** Makes the keystrokes of one user from the sequence of pad states it reads. */
+ class KeystrokeSynth {
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index af4990e..01a729c 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -182,7 +182,8 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
+     }
+   }
+   devices = std::move(seen);
+-  users = detail::AssignUsers(devices, owner.GetSettings().shared_pads.Get());
++  users = detail::AssignUsers(devices, owner.GetSettings().shared_pads.Get(),
++                              owner.GetSettings().mnk_user.Get());
+   UpdateConnectionsLocked(events);
+ }
+ 
+diff --git a/src/hid/keyboard_mouse_pad.cpp b/src/hid/keyboard_mouse_pad.cpp
+--- a/src/hid/keyboard_mouse_pad.cpp	2026-12-22 14:47:28.816770199 -0300
++++ b/src/hid/keyboard_mouse_pad.cpp	2026-12-22 14:47:28.820360966 -0300
+@@ -222,7 +222,9 @@
+ }
+ 
+ u64 KeyboardMousePad::GetDeviceRevision() const {
+-  const u32 mode = (IsEnabled() ? 1u : 0u) | (IsPassthrough() ? 2u : 0u);
++  // The user it plays as too: a change lists the devices again, and they go to their users anew.
++  const u32 mode =
++      (IsEnabled() ? 1u : 0u) | (IsPassthrough() ? 2u : 0u) | (settings_.mnk_user.Get() << 2);
+   if (listed_mode_.exchange(mode, std::memory_order_relaxed) != mode) {
+     revision_.fetch_add(1, std::memory_order_relaxed);
+   }

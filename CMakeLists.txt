@@ -84,7 +84,9 @@ set(DCC_HOST_SOURCES
     src/autosave.cpp
     src/dcc_hooks.cpp
     src/xam/xam_ui_exports.cpp
+    src/xam/xam_signin.cpp
     src/profile/profile_store.cpp
+    src/profile/local_players.cpp
     src/profile/profile_picker.cpp
     src/profile/gamer_picture.cpp
     src/ui/ui_common.cpp

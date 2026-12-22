@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <utility>
@@ -31,6 +32,36 @@ double Seconds() {
 
 // buttons | left trigger << 16 | right trigger << 24 | lx << 32 | ly << 48
 std::atomic<uint64_t> snapshot{0};
+
+// Each player's pad, when the game last read one for that player, and when A
+// or Start last went down on it.
+constexpr uint32_t kUsers = 4;
+std::atomic<uint64_t> user_snapshot[kUsers] = {0, 0, 0, 0};
+std::atomic<double> user_read_at[kUsers] = {-100.0, -100.0, -100.0, -100.0};
+std::atomic<double> user_join_at[kUsers] = {-100.0, -100.0, -100.0, -100.0};
+
+void StoreUser(uint32_t user, uint64_t value) {
+  if (user >= kUsers) {
+    return;
+  }
+  constexpr uint16_t kJoin = rex::hid::kPadA | rex::hid::kPadStart;
+  const uint16_t before = uint16_t(user_snapshot[user].exchange(value));
+  const double now = Seconds();
+  user_read_at[user].store(now);
+  if ((uint16_t(value) & kJoin) & ~before) {
+    user_join_at[user].store(now);
+  }
+}
+
+State Unpack(uint64_t v) {
+  State pad;
+  pad.buttons = uint16_t(v);
+  pad.left_trigger = uint8_t(v >> 16);
+  pad.right_trigger = uint8_t(v >> 24);
+  pad.thumb_lx = int16_t(uint16_t(v >> 32));
+  pad.thumb_ly = int16_t(uint16_t(v >> 48));
+  return pad;
+}
 
 // When each screen last drew a frame.
 std::atomic<double> last_draw[size_t(Screen::kCount)] = {-1.0, -1.0};
@@ -132,14 +163,45 @@ void SetInput(rex::hid::IInputSystem* input) {
 }
 
 State Read() {
-  const uint64_t v = snapshot.load();
-  State pad;
-  pad.buttons = uint16_t(v);
-  pad.left_trigger = uint8_t(v >> 16);
-  pad.right_trigger = uint8_t(v >> 24);
-  pad.thumb_lx = int16_t(uint16_t(v >> 32));
-  pad.thumb_ly = int16_t(uint16_t(v >> 48));
-  return pad;
+  return Unpack(snapshot.load());
+}
+
+State ReadAny() {
+  State any = Read();
+  int reach = std::abs(int(any.thumb_lx)) + std::abs(int(any.thumb_ly));
+  for (uint32_t user = 1; user < kUsers; ++user) {
+    if (!Connected(user)) {
+      continue;
+    }
+    const State pad = Unpack(user_snapshot[user].load());
+    any.buttons |= pad.buttons;
+    any.left_trigger = std::max(any.left_trigger, pad.left_trigger);
+    any.right_trigger = std::max(any.right_trigger, pad.right_trigger);
+    const int pushed = std::abs(int(pad.thumb_lx)) + std::abs(int(pad.thumb_ly));
+    if (pushed > reach) {
+      reach = pushed;
+      any.thumb_lx = pad.thumb_lx;
+      any.thumb_ly = pad.thumb_ly;
+    }
+  }
+  return any;
+}
+
+bool Connected(uint32_t user) {
+  return user < kUsers && Seconds() - user_read_at[user].load() < 1.0;
+}
+
+int LastJoinPress(uint32_t users, double within) {
+  int found = -1;
+  double latest = Seconds() - within;
+  for (uint32_t user = 0; user < kUsers; ++user) {
+    const double at = user_join_at[user].load();
+    if ((users >> user & 1) && at >= latest) {
+      latest = at;
+      found = int(user);
+    }
+  }
+  return found;
 }
 
 void MarkDrawn(Screen screen) {
@@ -218,11 +280,13 @@ void AfterGetState(uint32_t user, uint32_t state_address, uint32_t result) {
   // XINPUT_STATE: the packet number, then XINPUT_GAMEPAD (big endian):
   // buttons, the triggers, then the sticks.
   const uint16_t buttons = uint16_t(state[4] << 8 | state[5]);
+  const uint16_t lx = uint16_t(state[8] << 8 | state[9]);
+  const uint16_t ly = uint16_t(state[10] << 8 | state[11]);
+  const uint64_t packed = uint64_t(buttons) | uint64_t(state[6]) << 16 |
+                          uint64_t(state[7]) << 24 | uint64_t(lx) << 32 | uint64_t(ly) << 48;
+  dcc::pad::StoreUser(user & 0xFF, packed);
   if ((user & 0xFF) == 0 || (user & 0xFF) == 0xFF) {
-    const uint16_t lx = uint16_t(state[8] << 8 | state[9]);
-    const uint16_t ly = uint16_t(state[10] << 8 | state[11]);
-    dcc::pad::Store(uint64_t(buttons) | uint64_t(state[6]) << 16 | uint64_t(state[7]) << 24 |
-                    uint64_t(lx) << 32 | uint64_t(ly) << 48);
+    dcc::pad::Store(packed);
     // The battery, every few seconds while the guide is up.
     const double now = dcc::pad::Seconds();
     if (dcc::pad::OnScreen(dcc::pad::Screen::kGuide) &&

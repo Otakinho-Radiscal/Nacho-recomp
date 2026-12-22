@@ -63,6 +63,7 @@
 #include "../ui/game_pad.h"
 #include "../ui/guide_look.h"
 #include "../ui/keyboard.h"
+#include "../profile/local_players.h"
 #include "../ui/ui_common.h"
 #include "guide_sounds.h"
 
@@ -106,6 +107,21 @@ const char* T(const char* en) {
       {"Screen", "Tela"},
       {"Controls", "Controles"},
       {"Keyboard", "Teclado"},
+      {"Players", "Jogadores"},
+      {"Player {}", "Jogador {}"},
+      {"Who plays as player {}?", "Quem joga como jogador {}?"},
+      {"New player", "Novo jogador"},
+      {"Sign out", "Sair"},
+      {"Nobody", "Ningu\xC3\xA9m"},
+      {"Who plays as this player in local multiplayer: a profile of yours, or a new one. Their avatar and saves are their own; the achievements stay player 1's.",
+       "Quem joga como esse jogador no multiplayer local: um perfil seu, ou um novo. O avatar e os saves s\xC3\xA3o dele; as conquistas ficam com o jogador 1."},
+      {"Plays as this profile: its avatar, and its saves apart from the others'.",
+       "Joga com esse perfil: o avatar dele, e os saves separados dos outros."},
+      {"Player 2", "Jogador 2"},
+      {"Player 3", "Jogador 3"},
+      {"Player 4", "Jogador 4"},
+      {"Player 1 shares with the first controller. Player 2 to 4 is a player of its own, for local multiplayer with fewer controllers.",
+       "O jogador 1 divide com o primeiro controle. Do 2 ao 4 \xC3\xA9 um jogador pr\xC3\xB3prio, para o multiplayer local com menos controles."},
       {"Keyboard as controller", "Teclado como controle"},
       {"Plays with the keys below; a controller still works alongside. The game doesn't use the mouse, but its buttons can be keys here.",
        "Joga com as teclas abaixo; um controle continua funcionando junto. O jogo n\xC3\xA3o usa o mouse, mas os bot\xC3\xB5" "es dele podem virar teclas aqui."},
@@ -361,6 +377,11 @@ const std::vector<Option>& ControlsOptions() {
       {"Keyboard as controller", {"hid.mnk_mode", nullptr}, kOnOff,
        "Plays with the keys below; a controller still works alongside. The game doesn't use the "
        "mouse, but its buttons can be keys here."},
+      {"Keyboard plays as",
+       {"hid.mnk_user", nullptr},
+       {{"Player 1", "0"}, {"Player 2", "1"}, {"Player 3", "2"}, {"Player 4", "3"}},
+       "Player 1 shares with the first controller. Player 2 to 4 is a player of its own, for local "
+       "multiplayer with fewer controllers."},
   };
   return options;
 }
@@ -612,6 +633,8 @@ struct Shared {
   std::mutex pending_mutex;
   std::vector<Notice> pending;  // pop-ups that came before the toast
   std::atomic<bool> want_achievements{false};
+  std::atomic<int> want_signin{-1};            // the player to sign in when it opens
+  std::atomic<bool> signin_from_game{false};   // the game asked for it (XamShowSigninUI)
   std::atomic<bool> close_requested{false};
   std::atomic<bool> told_game{false};  // XN_SYS_UI is up
   int guide_frame = -100;              // the ImGui frame the guide last drew
@@ -642,7 +665,7 @@ using dcc::ui::VerticalText;
 
 // --- The guide -------------------------------------------------------------------
 
-enum BladeId { kAbout, kAchievementsBlade, kHome, kVideo, kControls, kSystem, kBladeCount };
+enum BladeId { kAbout, kAchievementsBlade, kHome, kPlayers, kVideo, kControls, kSystem, kBladeCount };
 
 enum class Do {
   kNothing,
@@ -658,6 +681,10 @@ enum class Do {
   kControlsOption,
   kKeyBinding,
   kResetKeys,
+  kPlayerSlot,     // a player of local multiplayer: who plays as them
+  kSignInProfile,  // signs in with a profile (index into signin_choices_)
+  kSignInNew,      // signs in with a new profile ("Player N")
+  kSignOut,
   kAchievement,
   kAward,
 };
@@ -781,8 +808,14 @@ class Guide final : public rex::ui::DialogBase {
     }
     picker_.reset();
     LoadChosenPicture();
+    signin_user_ = g.want_signin.exchange(-1);
+    signin_from_game_ = g.signin_from_game.exchange(false) && signin_user_ > 0;
     Build();
-    blade_ = g.want_achievements.exchange(false) ? kAchievementsBlade : kHome;
+    const bool achievements = g.want_achievements.exchange(false);
+    blade_ = signin_user_ > 0 ? kPlayers : achievements ? kAchievementsBlade : kHome;
+    if (signin_user_ > 0) {
+      blades_[kPlayers].focus = FirstFocusable(kPlayers);
+    }
     blades_[kHome].focus = 0;
     bar_y_ = -1.0f;
     TellGame(true);
@@ -843,6 +876,7 @@ class Guide final : public rex::ui::DialogBase {
     blades_[kHome].title = gamertag_;
     blades_[kVideo].title = T("Video");
     blades_[kControls].title = T("Controls");
+    blades_[kPlayers].title = T("Players");
     capture_ = -1;
     blades_[kSystem].title = T("Settings");
     for (int i = 0; i < kBladeCount; ++i) {
@@ -955,6 +989,37 @@ class Guide final : public rex::ui::DialogBase {
           }
           row.action = id == kVideo ? Do::kVideoOption : Do::kSystemOption;
           row.index = int(i);
+          rows.push_back(std::move(row));
+        }
+        break;
+      }
+      case kPlayers: {
+        if (signin_user_ > 0) {
+          rows.push_back({Tf("Who plays as player {}?", signin_user_ + 1), "", Do::kNothing, -1,
+                          true});
+          signin_choices_ = dcc::players::Available();
+          for (size_t i = 0; i < signin_choices_.size(); ++i) {
+            Row row{signin_choices_[i].gamertag, "", Do::kSignInProfile, int(i)};
+            row.pictogram = Pictogram::kPerson;
+            rows.push_back(std::move(row));
+          }
+          Row fresh{T("New player"),
+                    Tf("Player {}", signin_user_ + 1), Do::kSignInNew, -1};
+          fresh.pictogram = Pictogram::kPerson;
+          rows.push_back(std::move(fresh));
+          if (dcc::players::ProfileOf(uint32_t(signin_user_))) {
+            Row out{T("Sign out"), "", Do::kSignOut, -1};
+            out.pictogram = Pictogram::kPower;
+            rows.push_back(std::move(out));
+          }
+          break;
+        }
+        for (uint32_t user = 0; user < dcc::players::kPlayers; ++user) {
+          const std::optional<dcc::Profile> profile = dcc::players::ProfileOf(user);
+          Row row{Tf("Player {}", user + 1),
+                  profile ? profile->gamertag : user == 0 ? "" : T("Nobody"),
+                  user == 0 ? Do::kNothing : Do::kPlayerSlot, int(user)};
+          row.pictogram = Pictogram::kPerson;
           rows.push_back(std::move(row));
         }
         break;
@@ -1117,7 +1182,7 @@ class Guide final : public rex::ui::DialogBase {
   void PollPad(double now) {
     // A key that is also the pad's button (the keyboard as a controller) is
     // taken as a key, in PollKeys.
-    const dcc::pad::State pad = dcc::keyboard::InUse() ? dcc::pad::State{} : dcc::pad::Read();
+    const dcc::pad::State pad = dcc::keyboard::InUse() ? dcc::pad::State{} : dcc::pad::ReadAny();
     uint16_t buttons = pad.buttons;
     constexpr int16_t kDeadZone = 16000;
     if (pad.thumb_ly > kDeadZone) buttons |= rex::hid::kPadDPadUp;
@@ -1398,6 +1463,12 @@ class Guide final : public rex::ui::DialogBase {
       case Do::kResetKeys:
         return "Puts back the port's keys: WASD or the arrows move, Space jumps, Shift runs, Esc "
                "pauses.";
+      case Do::kPlayerSlot:
+        return "Who plays as this player in local multiplayer: a profile of yours, or a new one. "
+               "Their avatar and saves are their own; the achievements stay player 1's.";
+      case Do::kSignInProfile:
+      case Do::kSignInNew:
+        return "Plays as this profile: its avatar, and its saves apart from the others'.";
       default:
         return nullptr;
     }
@@ -1524,6 +1595,33 @@ class Guide final : public rex::ui::DialogBase {
         Play(Sound::kSelect);
         Refresh(kControls);
         break;
+      case Do::kPlayerSlot:
+        signin_user_ = blade.rows[size_t(blade.focus)].index;
+        Play(Sound::kSelect);
+        Refresh(kPlayers);
+        blades_[kPlayers].focus = FirstFocusable(kPlayers);
+        break;
+      case Do::kSignInProfile: {
+        const int index = blade.rows[size_t(blade.focus)].index;
+        if (index >= 0 && size_t(index) < signin_choices_.size()) {
+          SignedIn(dcc::players::SignIn(uint32_t(signin_user_), signin_choices_[size_t(index)]));
+        }
+        break;
+      }
+      case Do::kSignInNew: {
+        std::string error;
+        const std::optional<dcc::Profile> profile =
+            dcc::players::NewPlayerProfile(uint32_t(signin_user_), portuguese, &error);
+        if (!profile) {
+          REXLOG_WARN("Players: no profile for player {}: {}", signin_user_ + 1, error);
+        }
+        SignedIn(profile && dcc::players::SignIn(uint32_t(signin_user_), *profile));
+        break;
+      }
+      case Do::kSignOut:
+        dcc::players::SignOut(uint32_t(signin_user_));
+        SignedIn(true);
+        break;
       case Do::kAchievement:
       case Do::kAward:
         detail_ = blade.focus;
@@ -1551,7 +1649,25 @@ class Guide final : public rex::ui::DialogBase {
       Play(Sound::kBack);
       return;
     }
+    if (blade_ == kPlayers && signin_user_ > 0 && !signin_from_game_) {
+      signin_user_ = -1;
+      Play(Sound::kBack);
+      Refresh(kPlayers);
+      return;
+    }
     Close(Now());
+  }
+
+  // After a player's sign-in (or sign-out): the guide goes back to the game
+  // when the game asked for it, to the list of players otherwise.
+  void SignedIn(bool done) {
+    Play(done ? Sound::kSelect : Sound::kBack);
+    if (signin_from_game_) {
+      Close(Now());
+      return;
+    }
+    signin_user_ = -1;
+    Refresh(kPlayers);
   }
 
   // --- The gamer pictures ---------------------------------------------------------
@@ -2267,6 +2383,9 @@ class Guide final : public rex::ui::DialogBase {
   std::vector<std::pair<int, ImVec4>> card_rects_;
   std::vector<std::pair<int, ImVec4>> row_rects_;
   int capture_ = -1;  // the key row (KeyRows) waiting for a key, -1 for none
+  int signin_user_ = -1;           // the player the Players blade signs in, -1 for the list
+  bool signin_from_game_ = false;  // the game asked for the sign-in: done, the guide closes
+  std::vector<dcc::Profile> signin_choices_;
   double capture_at_ = 0.0;
   std::function<void()> after_close_;
 
@@ -2641,6 +2760,21 @@ bool Open(bool achievements) {
     return false;
   }
   g.want_achievements = achievements;
+  g.ui->PostTask([] { G().ui->ShowOverlay("guide_menu", true); });
+  return true;
+}
+
+bool OpenSignIn(uint32_t user, bool from_game) {
+  Shared& g = G();
+  if (!g.ui || !g.title || user == 0 || user >= dcc::players::kPlayers ||
+      dcc::pad::OnScreen(dcc::pad::Screen::kAvatarEditor)) {
+    return false;
+  }
+  if (dcc::pad::OnScreen(dcc::pad::Screen::kGuide)) {
+    return false;  // already up: the player signs in from its Players blade
+  }
+  g.want_signin = int(user);
+  g.signin_from_game = from_game;
   g.ui->PostTask([] { G().ui->ShowOverlay("guide_menu", true); });
   return true;
 }

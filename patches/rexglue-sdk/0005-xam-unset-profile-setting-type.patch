@@ -1,0 +1,28 @@
+From: nacho-recomp
+Subject: [PATCH] xam: a profile setting that was never written keeps its type
+
+XamUserReadProfileSettings answered a setting that was never written with an
+all-zero XUSER_DATA, type 0. A console answers it with the type the setting's
+ID names and no data. Titles find their binary settings by that type: Doritos
+Crash Course reads its three title-specific settings and, for one it does not
+find, copies the first one in its place, past the end of its buffer, which
+overwrote the next player's data on the heap.
+
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 9da1adb..6b9ac47 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -233,6 +233,13 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+ 
+       if (setting && setting->is_set) {
+         setting->WriteTo(&out_setting->data, &out_stream);
++      } else {
++        // As on a console, a setting that was never written keeps the type its ID names, with no
++        // data: titles look for their binary settings by that type, and one that reads three of
++        // them can copy the wrong one in their place.
++        rex::xam::UserProfile::Setting::Key setting_key;
++        setting_key.value = setting_id;
++        out_setting->data.type = setting_key.type;
+       }
+       ++out_setting;
+     }

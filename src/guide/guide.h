@@ -6,6 +6,7 @@
 //   About         the port, the game's version, what was found
 //   Achievements  the game's achievements and avatar awards
 //   <gamertag>    resume, achievements, avatar editor, quit
+//   Players       who plays as players 2 to 4 in local multiplayer
 //   Video         full screen, vertical sync, aspect ratio, resolution scale
 //   Settings      volume, vibration, the guide's sounds
 // While it is open the game reads idle controllers and is told the system
@@ -16,6 +17,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 namespace rex::apu {
@@ -47,5 +49,11 @@ void Detach();
 // Opens the guide, on the achievements when |achievements|. Any thread.
 // False when it can't open now (no game running).
 bool Open(bool achievements);
+
+// Opens the guide on its Players blade, to sign in who plays as player |user|
+// (1 to 3) in local multiplayer. With |from_game| (the game asked for its
+// sign-in screen) it closes once the player is in. Any thread. False when it
+// can't open now.
+bool OpenSignIn(uint32_t user, bool from_game);
 
 }  // namespace dcc::guide

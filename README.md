@@ -69,6 +69,9 @@ maintainer before it goes in.
   races since the last visit to the main menu
 - **Controllers**: Xbox and PS4 pads through SDL3, and the keyboard as player 1's controller (WASD or the
   arrows, Space jumps, Shift runs), with every key changed in the guide
+- **Local multiplayer**: the game's split screen for 2 to 4 players, with a controller each or with the
+  keyboard as one of them; each player signs in with a profile of their own (gamertag, avatar and saves) in the
+  guide's **Players** blade, or when the game asks for it
 - **Direct3D 12 and Vulkan** renderers, with resolution scaling
 - **Reverse engineering kit**: STFS, XEX and `data.pak` extractors, an RTTI map of 632 engine classes and a
   Ghidra script
@@ -106,7 +109,7 @@ flowchart LR
 | | Minimum (estimated) | Recommended (tested) |
 |---|---|---|
 | **System** | Windows 10 64-bit | Windows 11 64-bit |
-| **Processor** | Intel Core i5-4460 or AMD Ryzen 3 1200 | Intel Core i5-12400 or AMD Ryzen 5 5600 (tested on an i5-13450HX) |
+| **Processor** | Intel Core i5-4460 or AMD Ryzen 3 1200 | Intel Core i5-12400 or AMD Ryzen 5 5600 (tested on an i5-13450HX and an i5-14450HX) |
 | **Memory** | 8 GB | 16 GB |
 | **Graphics** | NVIDIA GeForce GTX 750 Ti or AMD Radeon RX 460 | NVIDIA GeForce RTX 3050 (tested) or AMD Radeon RX 5500 XT |
 | **Storage** | 2 GB for the game and its build, and about 10 GB for Visual Studio | The same, on an SSD |
@@ -127,10 +130,11 @@ Tested so far:
 
 | PC | First build | Game |
 |---|---|---|
+| Intel Core i5-14450HX, 16 GB, NVIDIA GeForce RTX 5050 | 1 min 13 s | |
 | Intel Core i5-13450HX, 16 GB, NVIDIA GeForce RTX 3050 6 GB | 2 min 20 s | 60 fps |
 | Intel Core i5-6300HQ (4 threads), Intel HD Graphics 530 | 9 min | 9 to 11 fps: too slow to play |
 
-The minimum is an estimate from what the build and the renderer need, and from these two. On integrated graphics,
+The minimum is an estimate from what the build and the renderer need, and from these PCs. On integrated graphics,
 try **Render path → Fast** in the guide's Video blade. If you play on something else, tell us how it went in an
 [issue](https://github.com/Otakinho-Radiscal/Nacho-recomp/issues).
 
@@ -186,9 +190,9 @@ ever ask you for them. Keep them to yourself.
    folder with your copies (or drop it on the window). It lists what it found; type your profile's gamertag when
    it found a profile (the package doesn't have it), and press **Prepare**: it extracts the game, applies the title
    update, copies the DLC, takes out the avatar parts, sounds and pictures, and imports the profile.
-3. **Build now**. The first build turns the whole game into C++ and compiles it: about 2½ minutes on an
-   i5-13450HX with 16 GB of RAM, longer on slower PCs. The launcher shows how long is left. Later builds are
-   quick.
+3. **Build now**. The first build turns the whole game into C++ and compiles it: from about 1¼ minutes (an
+   i5-14450HX with 16 GB of RAM) to 2½ (an i5-13450HX), longer on slower PCs. The launcher shows how long is left.
+   Later builds are quick.
 4. **Play**.
 
 The release brings the ReXGlue SDK already built and its own Python. Two packages come from PyPI the first time
@@ -228,8 +232,12 @@ about ten times bigger. `-Prune` deletes the SDK's build folder once it is insta
 The first patch lets the game see the gamertag and XUID of the profile you pick (ReXGlue has one fixed "User"
 profile). The second fixes saving with the title update: ReXGlue read the save's name after the game had
 already reused the memory that held it. The third lets the keyboard pad take Shift, Ctrl and Alt as keys on
-their own, and keeps a held one from blocking the other keys (running with Shift while jumping with Space). After
-pulling a new patch, run `.\tools\build_sdk.ps1` again: it applies only the new ones.
+their own, and keeps a held one from blocking the other keys (running with Shift while jumping with Space). The
+fourth makes the keyboard a player of its own (`hid.mnk_user`). The fifth answers a profile setting that was never
+written as a console does, with its type and no data: without it the game read its save with a copy of the wrong
+setting, past the end of its buffer, which overwrote player 2's data. The sixth signs in players 2 to 4 with
+profiles of their own. After pulling a new patch, run `.\tools\build_sdk.ps1` again: it applies only the new
+ones.
 
 #### 3. Extract the game
 
@@ -251,7 +259,7 @@ cmake --build --preset win-amd64-release
 ```
 
 The build runs `rexglue codegen` and then compiles all of the generated C++, so the first one takes a while
-(about 2½ minutes on an i5-13450HX with 16 GB of RAM).
+(about 1¼ minutes on an i5-14450HX with 16 GB of RAM, 2½ on an i5-13450HX).
 For faster iteration, configure with `-DREXGLUE_RECOMP_OPTIMIZATION=O1`.
 
 #### 5. Set up avatars and profiles (optional)
@@ -305,7 +313,16 @@ They are kept in `dcc.toml`, in the port's folder; if the game stops starting af
 crouches), Space jumps, Shift runs, Esc pauses, Enter confirms and Backspace goes back. The guide's **Controls**
 blade shows the keys of every button of the controller and changes them one by one: A on a button, then the new
 key, which leaves any other button that had it (a mouse button works too, though the game itself doesn't use the
-mouse). **Reset keys** puts the port's keys back, and *Keyboard as controller* turns it off.
+mouse). **Reset keys** puts the port's keys back, and *Keyboard as controller* turns it off. *Keyboard plays as*
+makes it a player of its own (2 to 4), for local multiplayer with fewer controllers.
+
+**Local multiplayer.** Plug in a controller for each player (or set *Keyboard plays as* to Player 2 and play on the
+keyboard), and pick *Local Multiplayer* in the game. Each player who joins signs in, as on a console: when the game
+asks, the guide opens on its **Players** blade for the controller that pressed A or Start, with the profiles under
+`profiles/` that nobody plays with and *New player*, which makes a "Player 2" profile (3 or 4) the first time. Any
+controller or the keyboard picks there. In the guide, RB from the first blade (the one with your gamertag) goes to
+it too, to sign a player in before the game asks, change who plays as them or sign them out. Each player keeps
+their own avatar, best times and saves in their profile's folder; achievements are player 1's.
 
 *Gamer picture*, in the guide, picks what the profile shows above the guide and on the "Who's playing?" screen:
 its avatar, one of the 13 pictures every Xbox 360 came with, or one of the two the game awards (locked until you
@@ -434,7 +451,7 @@ nacho-recomp/
 │   ├── profile/            profile store, gamer pictures and the "Who's playing?" screen
 │   ├── ui/                 fonts, textures, drawing and the controller, shared by the screens
 │   └── xam/                system screens the game opens (achievements)
-├── patches/rexglue-sdk/    SDK patches (profiles, save names)
+├── patches/rexglue-sdk/    SDK patches (profiles, saves, keyboard, local players)
 ├── thirdparty/mspack/      libmspack (LZX decoder)
 ├── thirdparty/stb/         stb_image (PNG decoder, for achievement and award pictures)
 ├── tools/                  STFS / XEX / pak extractors, call graph, prepare_avatar.py, prepare_sounds.py, prepare_gamerpics.py, build_sdk.ps1
@@ -486,6 +503,7 @@ nacho-recomp/
   dashboard, with the avatars in 3D; released as an installer and a zip with a lean SDK
 - [x] Keyboard as a controller, with every key changed in the guide
 - [ ] Local leaderboards with the best times
+- [x] Local multiplayer: players 2 to 4 sign in with profiles of their own, from the guide
 - [ ] Split screen with each controller's own avatar
 - [ ] Online play (a PC port can't sign in to Xbox LIVE, so through a community server)
 - [x] Graphics options in the guide: resolution, render resolution up to 4x, anti-aliasing, texture filtering,

@@ -29,6 +29,18 @@ struct State {
 // Player 1's controller as the game last read it.
 State Read();
 
+// Every player's controller at once, for a screen that any player may use
+// (signing in to local multiplayer): the buttons of all, the stick that is
+// pushed furthest.
+State ReadAny();
+
+// Whether the game got a pad for player |user| (0 to 3) in the last second.
+bool Connected(uint32_t user);
+
+// Of the players in |users| (a bit per player), the one who pressed A or
+// Start last, in the last |within| seconds; -1 for none.
+int LastJoinPress(uint32_t users, double within);
+
 // The battery of player 1's controller, for the guide: shown only while the
 // controller runs on its battery (not on a cable), in quarters when known.
 struct Battery {

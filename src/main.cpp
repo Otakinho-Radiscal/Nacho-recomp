@@ -27,6 +27,7 @@
 #include "dcc_init.h"
 #include "guide/guide.h"
 #include "profile/profile_picker.h"
+#include "profile/local_players.h"
 #include "profile/profile_store.h"
 #include "ui/keyboard.h"
 #include "ui/game_pad.h"
@@ -313,12 +314,14 @@ class DccApp : public rex::app::TitleApp {
   // achievement listener would run on a manager that is gone).
   void OnStop() override {
     dcc::guide::Detach();
+    dcc::players::Detach();
     TitleApp::OnStop();
   }
 
   // The game exited by itself: it is unloaded before it starts again.
   void OnTitleExit(rex::kernel::TitleExitReason reason) override {
     dcc::guide::Release();
+    dcc::players::Detach();
     TitleApp::OnTitleExit(reason);
   }
 
@@ -354,6 +357,8 @@ class DccApp : public rex::app::TitleApp {
     }
     // The guide's achievements, pop-ups and sounds.
     dcc::guide::Attach(title, GetAudio());
+    // Players 2 to 4 of local multiplayer sign in again with each launch.
+    dcc::players::Attach(title);
     return rex::Ok();
   }
 
